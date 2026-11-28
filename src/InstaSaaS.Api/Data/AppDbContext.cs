@@ -26,6 +26,10 @@ public class AppDbContext : DbContext
     public DbSet<ProcessedEvent> ProcessedEvents => Set<ProcessedEvent>();
     public DbSet<FollowCheck> FollowChecks => Set<FollowCheck>();
     public DbSet<ConnectSession> ConnectSessions => Set<ConnectSession>();
+    public DbSet<MediaFile> MediaFiles => Set<MediaFile>();
+    public DbSet<Ticket> Tickets => Set<Ticket>();
+    public DbSet<TicketMessage> TicketMessages => Set<TicketMessage>();
+    public DbSet<BoxActionResult> ActionResults => Set<BoxActionResult>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -64,6 +68,7 @@ public class AppDbContext : DbContext
         {
             e.Property(x => x.Username).HasMaxLength(100);
             e.Property(x => x.InstagramUserId).HasMaxLength(50);
+            e.Property(x => x.ProfilePhotoUrl).HasMaxLength(2000);
             e.HasIndex(x => new { x.TenantId, x.Username }).IsUnique();
             e.HasIndex(x => x.BoxAccountId).IsUnique();
             e.HasOne<Tenant>().WithMany(t => t.Accounts).HasForeignKey(x => x.TenantId);
@@ -73,6 +78,10 @@ public class AppDbContext : DbContext
         {
             e.Property(x => x.Keywords).HasMaxLength(2500);      // up to 20 keywords x 100 chars + separators
             e.Property(x => x.FollowUpText).HasMaxLength(1000);
+            e.Property(x => x.PostIds).HasMaxLength(2500);
+            e.Property(x => x.PublicReplyText).HasMaxLength(1000);
+            e.Property(x => x.FollowNoticeText).HasMaxLength(1000);
+            e.Property(x => x.FollowButtonText).HasMaxLength(40);
             e.HasOne(x => x.Account).WithMany(a => a.Automations).HasForeignKey(x => x.AccountId);
             e.HasIndex(x => new { x.AccountId, x.TriggerType, x.IsActive });
         });
@@ -91,6 +100,10 @@ public class AppDbContext : DbContext
             e.HasIndex(x => new { x.AccountId, x.SenderIgId, x.Done, x.CreatedAt });
         });
         b.Entity<ConnectSession>();
+        b.Entity<MediaFile>(e => { e.Property(x => x.StoredName).HasMaxLength(100); e.Property(x => x.OriginalName).HasMaxLength(200); e.Property(x => x.Kind).HasMaxLength(10); e.HasIndex(x => x.StoredName).IsUnique(); e.HasIndex(x => x.TenantId); });
+        b.Entity<Ticket>(e => { e.Property(x => x.Subject).HasMaxLength(150); e.HasIndex(x => new { x.TenantId, x.UpdatedAt }); e.HasMany(x => x.Messages).WithOne().HasForeignKey(m => m.TicketId); });
+        b.Entity<TicketMessage>(e => e.Property(x => x.Body).HasMaxLength(4000));
+        b.Entity<BoxActionResult>(e => { e.Property(x => x.Kind).HasMaxLength(30); e.HasIndex(x => new { x.AccountId, x.Kind }).IsUnique(); });
 
         // Tenant isolation: global query filters. Webhook/background code has no tenant in context (TenantId == null,
         // so the filters let everything through) and must therefore scope by account/tenant explicitly.

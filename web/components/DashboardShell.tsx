@@ -3,17 +3,19 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect } from 'react';
+import { AccountProvider } from '@/lib/account';
 import { useAuth } from '@/lib/auth';
-import { IconBolt, IconHome, IconList, IconMore } from './icons';
+import { IconChart, IconHome, IconSettings, IconSupport } from './icons';
 import InstallPrompt from './InstallPrompt';
 import { Spinner } from './ui';
 
 const TABS = [
-  { href: '/dashboard', label: 'خانه', Icon: IconHome, match: (p: string) => p === '/dashboard' },
-  { href: '/dashboard/automations', label: 'اتوماسیون‌ها', Icon: IconBolt, match: (p: string) => p.startsWith('/dashboard/automations') },
-  { href: '/dashboard/logs', label: 'گزارش‌ها', Icon: IconList, match: (p: string) => p.startsWith('/dashboard/logs') },
-  { href: '/dashboard/more', label: 'بیشتر', Icon: IconMore,
-    match: (p: string) => ['more', 'accounts', 'billing', 'team'].some((x) => p.startsWith('/dashboard/' + x)) },
+  { href: '/dashboard', label: 'خانه', Icon: IconHome,
+    match: (p: string) => p === '/dashboard' || p.startsWith('/dashboard/dm') || p.startsWith('/dashboard/comments') },
+  { href: '/dashboard/logs', label: 'گزارش‌ها', Icon: IconChart, match: (p: string) => p.startsWith('/dashboard/logs') },
+  { href: '/dashboard/support', label: 'پشتیبانی', Icon: IconSupport, match: (p: string) => p.startsWith('/dashboard/support') },
+  { href: '/dashboard/settings', label: 'تنظیمات', Icon: IconSettings,
+    match: (p: string) => ['settings', 'accounts', 'billing', 'team'].some((x) => p.startsWith('/dashboard/' + x)) },
 ];
 
 export default function DashboardShell({ children }: { children: React.ReactNode }) {
@@ -28,20 +30,22 @@ export default function DashboardShell({ children }: { children: React.ReactNode
   }
 
   // The automation wizard takes the whole screen: no tab bar, nothing to distract from the current question.
-  const immersive = path === '/dashboard/automations/new' || /^\/dashboard\/automations\/[^/]+$/.test(path);
-  if (immersive) return <>{children}</>;
+  const immersive = /^\/dashboard\/(dm|comments)\/new$/.test(path) || /^\/dashboard\/automations\/[^/]+$/.test(path);
+  if (immersive) return <AccountProvider>{children}</AccountProvider>;
 
   return (
-    <div className="app">
-      <main className="app-main">{children}</main>
-      <nav className="tabbar" aria-label="منوی اصلی">
-        {TABS.map(({ href, label, Icon, match }) => (
-          <Link key={href} href={href} className="tab" aria-current={match(path) ? 'page' : undefined}>
-            <Icon /> <span>{label}</span>
-          </Link>
-        ))}
-      </nav>
-      <InstallPrompt />
-    </div>
+    <AccountProvider>
+      <div className="app">
+        <main className="app-main">{children}</main>
+        <nav className="tabbar" aria-label="منوی اصلی">
+          {TABS.map(({ href, label, Icon, match }) => (
+            <Link key={href} href={href} className="tab" aria-current={match(path) ? 'page' : undefined}>
+              <Icon /> <span>{label}</span>
+            </Link>
+          ))}
+        </nav>
+        <InstallPrompt />
+      </div>
+    </AccountProvider>
   );
 }

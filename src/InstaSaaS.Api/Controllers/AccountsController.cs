@@ -67,9 +67,9 @@ public class AccountsController : ControllerBase
             _db.InstagramAccounts.Add(new InstagramAccount
             {
                 TenantId = s.TenantId, BoxAccountId = info.Id, InstagramUserId = info.InstagramUserId,
-                Username = info.Username, IsActive = info.IsActive, ExpiresAt = info.ExpiresAt
+                Username = info.Username, IsActive = info.IsActive, ExpiresAt = info.ExpiresAt, ProfilePhotoUrl = info.ProfilePhoto
             });
-        else { existing.Username = info.Username; existing.IsActive = info.IsActive; existing.ExpiresAt = info.ExpiresAt; }
+        else { existing.Username = info.Username; existing.IsActive = info.IsActive; existing.ExpiresAt = info.ExpiresAt; existing.ProfilePhotoUrl = info.ProfilePhoto; }
 
         s.Completed = true;
         await _db.SaveChangesAsync(ct);
@@ -78,7 +78,45 @@ public class AccountsController : ControllerBase
 
     [Authorize(Policy = "AnyMember"), HttpGet]
     public async Task<IActionResult> List(CancellationToken ct) =>
-        Ok(await _db.InstagramAccounts.AsNoTracking().Select(a => new { a.Id, a.Username, a.IsActive, a.ExpiresAt }).ToListAsync(ct));
+        Ok(await _db.InstagramAccounts.AsNoTracking().Select(a => new { a.Id, a.Username, a.IsActive, a.ExpiresAt, a.ProfilePhotoUrl }).ToListAsync(ct));
+
+    // Refresh name/photo from BoxAPI's account list (sync, documented shape) and also ask get_profile (async; its raw answer is logged
+    // by the webhook handler so we can see its real fields).
+    [Authorize(Policy = "AdminOrAbove"), HttpPost("{id:guid}/refresh-profile")]
+    public async Task<IActionResult> RefreshProfile(Guid id, CancellationToken ct)
+    {
+        var acc = await _db.InstagramAccounts.FirstOrDefaultAsync(a => a.Id == id, ct);
+        if (acc is null) return NotFound();
+        try
+        {
+            var info = (await _box.ListAccounts(ct)).FirstOrDefault(a => a.Id == acc.BoxAccountId);
+            if (info is not null) { acc.Username = info.Username; acc.ProfilePhotoUrl = info.ProfilePhoto; acc.IsActive = info.IsActive; acc.ExpiresAt = info.ExpiresAt; await _db.SaveChangesAsync(ct); }
+            await _box.RequestGetProfile(acc.BoxAccountId, ct);
+        }
+        catch (Exception ex) when (ex is BoxApiException or HttpRequestException) { return StatusCode(502, new { error = "دریافت اطلاعات پیج از BoxAPI ناموفق بود" }); }
+        return Ok(new { acc.Id, acc.Username, acc.ProfilePhotoUrl });
+    }
+
+    // Posts for the "specific posts" picker. BoxAPI answers by webhook: POST refresh -> poll GET until updatedAt changes.
+    [Authorize(Policy = "AdminOrAbove"), HttpPost("{id:guid}/posts/refresh")]
+    public async Task<IActionResult> RefreshPosts(Guid id, [FromQuery] int limit = 30, CancellationToken ct = default)
+    {
+        var acc = await _db.InstagramAccounts.AsNoTracking().FirstOrDefaultAsync(a => a.Id == id, ct);
+        if (acc is null) return NotFound();
+        try { await _box.RequestListPosts(acc.BoxAccountId, Math.Clamp(limit, 1, 100), ct); }
+        catch (Exception ex) when (ex is BoxApiException or HttpRequestException) { return StatusCode(502, new { error = "درخواست لیست پست‌ها از BoxAPI ناموفق بود" }); }
+        return Accepted();
+    }
+
+    [Authorize(Policy = "AnyMember"), HttpGet("{id:guid}/posts")]
+    public async Task<IActionResult> Posts(Guid id, CancellationToken ct)
+    {
+        var acc = await _db.InstagramAccounts.AsNoTracking().FirstOrDefaultAsync(a => a.Id == id, ct);
+        if (acc is null) return NotFound();
+        var row = await _db.ActionResults.AsNoTracking().FirstOrDefaultAsync(r => r.AccountId == id && r.Kind == "list_posts", ct);
+        if (row is null) return Ok(new { updatedAt = (DateTime?)null, success = true, posts = Array.Empty<PostView>() });
+        return Ok(new { updatedAt = row.UpdatedAt, success = row.Success, posts = row.Success ? PostsParser.Parse(row.ResultJson) : new List<PostView>() });
+    }
 
     // Disconnect removes the page on BoxAPI's side too (irreversible there), so the UI must ask for confirmation.
     [Authorize(Policy = "OwnerOnly"), HttpDelete("{id:guid}")]
@@ -94,5 +132,40 @@ public class AccountsController : ControllerBase
         _db.InstagramAccounts.Remove(acc);   // automations + pending follow-ups cascade
         await _db.SaveChangesAsync(ct);
         return NoContent();
+    }
+}
+
+public record PostView(string Id, string? MediaType, string? ImageUrl, string? Permalink, string? Caption, string? Timestamp);
+
+// The answer format of list_posts is not documented: accept an array, {"data":[..]} or {"posts":[..]} and Meta-style field names.
+public static class PostsParser
+{
+    public static List<PostView> Parse(string? json)
+    {
+        var res = new List<PostView>();
+        if (string.IsNullOrWhiteSpace(json)) return res;
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            System.Text.Json.JsonElement arr = default;
+            if (root.ValueKind == System.Text.Json.JsonValueKind.Array) arr = root;
+            else if (root.ValueKind == System.Text.Json.JsonValueKind.Object)
+                foreach (var n in new[] { "data", "posts", "items", "media" })
+                    if (root.TryGetProperty(n, out var a) && a.ValueKind == System.Text.Json.JsonValueKind.Array) { arr = a; break; }
+            if (arr.ValueKind != System.Text.Json.JsonValueKind.Array) return res;
+            foreach (var p in arr.EnumerateArray())
+            {
+                string? S(string n) => p.ValueKind == System.Text.Json.JsonValueKind.Object && p.TryGetProperty(n, out var v) && v.ValueKind != System.Text.Json.JsonValueKind.Null ? v.ToString() : null;
+                var id = S("id");
+                if (id is null) continue;
+                var type = S("media_type");
+                // VIDEO / REELS: media_url is the video file, so prefer the thumbnail for the picker
+                var image = S("thumbnail_url") ?? S("cover_url") ?? S("media_url");
+                res.Add(new PostView(id, type, image, S("permalink"), S("caption"), S("timestamp")));
+            }
+        }
+        catch (System.Text.Json.JsonException) { }
+        return res;
     }
 }

@@ -24,10 +24,14 @@ public class BoxApiException : Exception
 
 public record BoxButton(string Type, string Title, string? Payload = null, string? Url = null); // type: postback | web_url
 
-public record BoxAccountInfo(Guid Id, string Username, string InstagramUserId, bool IsActive, DateTime? ExpiresAt);
+public record BoxAccountInfo(Guid Id, string Username, string InstagramUserId, bool IsActive, DateTime? ExpiresAt, string? ProfilePhoto = null);
 
 // Response.Content for MessageType.Button is JSON: {"message":"...","buttons":[{"type":"web_url","title":"..","url":".."}]}
 public record ButtonContent(string Message, List<BoxButton> Buttons);
+
+// Response.Content for MessageType.Showcase is JSON: {"elements":[{"title":"..","subtitle":"..","imageUrl":"https://..","buttons":[..]}]} (1..10 cards)
+public record ShowcaseElement(string Title, string? Subtitle, string ImageUrl, List<BoxButton>? Buttons);
+public record ShowcaseContent(List<ShowcaseElement> Elements);
 
 public class BoxApiClient
 {
@@ -83,6 +87,13 @@ public class BoxApiClient
         SendAsync(HttpMethod.Post, "/service/actions/send_attachment",
             new { account_id = account, recipient_id = recipientId, attachment_type = type, url }, ct);
 
+    public Task SendGenericTemplate(Guid account, string recipientId, IEnumerable<ShowcaseElement> elements, CancellationToken ct) =>
+        SendAsync(HttpMethod.Post, "/service/actions/send_generic_template", new
+        {
+            account_id = account, recipient_id = recipientId,
+            elements = elements.Select(e => new { title = e.Title, subtitle = e.Subtitle, image_url = e.ImageUrl, buttons = e.Buttons })
+        }, ct);
+
     public Task ReplyComment(Guid account, string commentId, string message, CancellationToken ct) =>
         SendAsync(HttpMethod.Post, "/service/actions/reply_comment", new { account_id = account, comment_id = commentId, message }, ct);
 
@@ -94,6 +105,17 @@ public class BoxApiClient
     // Async: the result arrives later on our webhook as event "action_follow_status"
     public Task RequestFollowStatus(Guid account, string customerId, CancellationToken ct) =>
         SendAsync(HttpMethod.Post, "/service/actions/follow_status", new { account_id = account, customer_id = customerId }, ct);
+
+    // ASYNC actions: HTTP answers 202, the data arrives later on our webhook as "action.list_posts" / "action.get_profile".
+    public Task RequestListPosts(Guid account, int limit, CancellationToken ct) =>
+        SendAsync(HttpMethod.Post, "/service/actions/list_posts", new
+        {
+            account_id = account, limit,
+            fields = new[] { "id", "media_type", "media_url", "thumbnail_url", "permalink", "caption", "timestamp" }
+        }, ct);
+
+    public Task RequestGetProfile(Guid account, CancellationToken ct) =>
+        SendAsync(HttpMethod.Post, "/service/actions/get_profile", new { account_id = account }, ct);
 
     // DELETE /service/accounts/{id}: irreversible on BoxAPI's side
     public Task DeleteAccount(Guid boxAccountId, CancellationToken ct) =>
@@ -113,7 +135,8 @@ public class BoxApiClient
                     a.GetProperty("username").GetString() ?? "",
                     a.GetProperty("instagram_user_id").GetString() ?? "",
                     a.TryGetProperty("is_active", out var ia) && ia.ValueKind == JsonValueKind.True,
-                    a.TryGetProperty("expires_at", out var ex) && ex.ValueKind == JsonValueKind.String ? ex.GetDateTime() : null));
+                    a.TryGetProperty("expires_at", out var ex) && ex.ValueKind == JsonValueKind.String ? ex.GetDateTime() : null,
+                    a.TryGetProperty("profile_photo", out var pp) && pp.ValueKind == JsonValueKind.String ? pp.GetString() : null));
             if (!root.TryGetProperty("pagination", out var p) || p.GetProperty("current_page").GetInt32() >= p.GetProperty("last_page").GetInt32()) break;
         }
         return all;
@@ -130,11 +153,14 @@ public class BoxApiGateway : IInstagramGateway
     public Task RequestFollowStatusAsync(InstagramAccount a, string customerId, CancellationToken ct) =>
         _box.RequestFollowStatus(a.BoxAccountId, customerId, ct);
 
+    public Task ReplyToCommentAsync(InstagramAccount a, string commentId, string text, CancellationToken ct) =>
+        _box.ReplyComment(a.BoxAccountId, commentId, text, ct);
+
     public Task SendDirectTextAsync(InstagramAccount a, string recipientId, string text, CancellationToken ct) =>
         _box.SendMessage(a.BoxAccountId, recipientId, text, null, ct);
 
-    public Task SendTextAsync(InstagramAccount a, IncomingEvent src, string text, bool isFirst, CancellationToken ct) =>
-        Core(a, src, text, null, isFirst, ct);
+    public Task SendTextAsync(InstagramAccount a, IncomingEvent src, string text, bool isFirst, CancellationToken ct, IEnumerable<BoxButton>? buttons = null) =>
+        Core(a, src, text, buttons, isFirst, ct);
 
     public async Task SendAsync(InstagramAccount a, IncomingEvent src, Response r, bool isFirst, CancellationToken ct)
     {
@@ -148,6 +174,34 @@ public class BoxApiGateway : IInstagramGateway
                          ?? throw new InvalidOperationException("Invalid button content JSON");
                 await Core(a, src, bc.Message, bc.Buttons, isFirst, ct); break;
 
+            case MessageType.Audio:
+            case MessageType.Video:
+            {
+                var kind = r.MessageType == MessageType.Audio ? "audio" : "video";
+                if (src.Type == TriggerType.Comment && isFirst)
+                {
+                    _log.LogWarning("{Kind} as first message of a comment trigger; sending URL as text instead", kind);
+                    await Core(a, src, r.Content, null, true, ct);
+                }
+                else await _box.SendAttachment(a.BoxAccountId, src.SenderIgId, kind, r.Content, ct);
+                break;
+            }
+
+            case MessageType.Showcase:
+            {
+                var sc = JsonSerializer.Deserialize<ShowcaseContent>(r.Content, J)
+                         ?? throw new InvalidOperationException("Invalid showcase JSON");
+                if (src.Type == TriggerType.Comment && isFirst)
+                {
+                    // private_reply accepts text/buttons only: open with the first card as text, send the carousel right after.
+                    var c0 = sc.Elements[0];
+                    _log.LogWarning("Showcase as first message of a comment trigger; opening with the first card title");
+                    await Core(a, src, string.IsNullOrWhiteSpace(c0.Subtitle) ? c0.Title : c0.Title + "\n" + c0.Subtitle, null, true, ct);
+                }
+                await _box.SendGenericTemplate(a.BoxAccountId, src.SenderIgId, sc.Elements, ct);
+                break;
+            }
+
             case MessageType.Image:
                 // A comment-triggered conversation must START with private_reply, which accepts text/buttons only.
                 if (src.Type == TriggerType.Comment && isFirst)
@@ -160,7 +214,7 @@ public class BoxApiGateway : IInstagramGateway
         }
     }
 
-    private Task Core(InstagramAccount a, IncomingEvent src, string text, List<BoxButton>? buttons, bool isFirst, CancellationToken ct) =>
+    private Task Core(InstagramAccount a, IncomingEvent src, string text, IEnumerable<BoxButton>? buttons, bool isFirst, CancellationToken ct) =>
         src.Type == TriggerType.Comment && isFirst && src.CommentId is not null
             ? _box.PrivateReply(a.BoxAccountId, src.CommentId, text, buttons, ct)
             : _box.SendMessage(a.BoxAccountId, src.SenderIgId, text, buttons, ct);

@@ -35,15 +35,19 @@ export function Sheet({
   const titleId = useId();
   const ref = useRef<HTMLDivElement>(null);
 
+  // onClose is usually an inline function (new on every render). Keep it in a ref so the effect below runs only when the
+  // sheet opens/closes; otherwise every keystroke would re-run it and steal focus from the input being typed in.
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') closeRef.current(); };
     document.addEventListener('keydown', onKey);
     const prev = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     ref.current?.focus();
     return () => { document.removeEventListener('keydown', onKey); document.body.style.overflow = prev; };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
   return (

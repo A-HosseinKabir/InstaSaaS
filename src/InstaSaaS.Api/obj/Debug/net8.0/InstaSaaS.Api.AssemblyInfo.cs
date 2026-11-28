@@ -11,11 +11,10 @@
 using System;
 using System.Reflection;
 
-[assembly: Microsoft.Extensions.Configuration.UserSecrets.UserSecretsIdAttribute("780eb6af-a612-4d15-966d-911207e1c474")]
 [assembly: System.Reflection.AssemblyCompanyAttribute("InstaSaaS.Api")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+2e570fdc52d078abad5cfef8a5f93bbe468355d9")]
 [assembly: System.Reflection.AssemblyProductAttribute("InstaSaaS.Api")]
 [assembly: System.Reflection.AssemblyTitleAttribute("InstaSaaS.Api")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

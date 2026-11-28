@@ -4,39 +4,57 @@ import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { api, ApiError, errorText } from '@/lib/api';
+import { useAccount } from '@/lib/account';
 import { useAuth } from '@/lib/auth';
 import { faNum } from '@/lib/format';
-import { isMatch, MAX_KEYWORDS, MAX_KEYWORD_LEN, MAX_RESPONSES, normalize } from '@/lib/keyword';
-import { triggerLabel } from '@/lib/labels';
-import type { Account, Automation, AutomationDto, ButtonContent, MatchType, ResponseDto, TriggerType } from '@/lib/types';
+import { MAX_BUTTON_TITLE, MAX_KEYWORDS, MAX_KEYWORD_LEN, MAX_TEXT, normalize } from '@/lib/keyword';
+import { previewText } from '@/lib/messages';
+import type {
+  Automation, AutomationDto, CommentScope, DmScope, KeywordConflict, MatchType, ReplyChannel, ResponseDto, TriggerType,
+} from '@/lib/types';
 import ChatPreview from './ChatPreview';
-import { IconBack, IconBulb, IconCheck, IconClose, IconComment, IconDm, IconDown, IconEdit, IconImage, IconInsta, IconLink, IconLock, IconPlus, IconText, IconTrash, IconUp, Logo } from './icons';
-import ReplyEditor from './ReplyEditor';
+import ConflictSheet, { OverlapSheet } from './ConflictSheet';
+import { IconBack, IconBulb, IconCheck, IconClose, IconComment, IconDm, IconPlus, Logo } from './icons';
+import MessageBuilder from './MessageBuilder';
+import PostPicker from './PostPicker';
 import { ConfirmSheet, Notice, Spinner, Switch } from './ui';
 
-type StepId = 'account' | 'trigger' | 'keywords' | 'match' | 'replies' | 'followup' | 'review';
+type StepId = 'scope' | 'posts' | 'keywords' | 'channel' | 'follow' | 'replies' | 'review';
 
 interface Draft {
   accountId: string;
-  trigger: TriggerType | null;
+  trigger: TriggerType;
+  dmScope: DmScope;
+  commentScope: CommentScope;
+  postIds: string[];
+  matchAll: boolean;
+  mode: 'keywords' | 'all' | null;      // null until the user picks (nothing is preselected)
   keywords: string[];
   matchType: MatchType;
-  responses: ResponseDto[];
-  followEnabled: boolean;
-  followHours: number;
+  channel: ReplyChannel;
+  publicReply: string;
+  requireFollow: boolean;
   followText: string;
+  followButton: string;
+  responses: ResponseDto[];
   priority: number;
   isActive: boolean;
 }
 
-const DEFAULT_FOLLOW_TEXT = 'سلام! هنوز سؤالی داری؟ خوشحال می‌شویم کمکت کنیم 🌟';
-const SUGGESTIONS = ['قیمت', 'خرید', 'سفارش', 'موجودی', 'لینک', 'آدرس', 'سایز', 'price'];
-const HOURS = [1, 3, 6, 12, 23];
+export const DEFAULT_FOLLOW_TEXT = 'برای دریافت این پیام ابتدا پیج را دنبال کنید، سپس روی دکمهٔ زیر بزنید 🙏';
+export const DEFAULT_FOLLOW_BUTTON = 'دنبال کردم ✅';
+const EMOJIS = ['🙏', '❤️', '😍', '🌹', '👌', '🔥', '✅', '😊', '🎁', '📩', '👇', '✨'];
 
-const INITIAL: Draft = {
-  accountId: '', trigger: null, keywords: [], matchType: 'Contains', responses: [],
-  followEnabled: false, followHours: 3, followText: DEFAULT_FOLLOW_TEXT, priority: 0, isActive: true,
-};
+const wantsDm = (d: Draft) => d.trigger === 'Dm' || d.channel !== 'Comment';
+const wantsPublic = (d: Draft) => d.trigger === 'Comment' && d.channel !== 'Dm';
+
+function initial(trigger: TriggerType, accountId: string): Draft {
+  return {
+    accountId, trigger, dmScope: 'AllMessages', commentScope: 'AllPosts', postIds: [], matchAll: false, mode: null, keywords: [], matchType: 'Contains',
+    channel: 'Dm', publicReply: '', requireFollow: false, followText: DEFAULT_FOLLOW_TEXT, followButton: DEFAULT_FOLLOW_BUTTON,
+    responses: [], priority: 0, isActive: true,
+  };
+}
 
 function Ask({ title, sub }: { title: string; sub?: string }) {
   return (
@@ -46,78 +64,82 @@ function Ask({ title, sub }: { title: string; sub?: string }) {
     </div>
   );
 }
-
 function Tip({ title, children }: { title: string; children: React.ReactNode }) {
   return <div className="tip"><IconBulb /><div><b>{title}</b>{children}</div></div>;
 }
 
-function responseSummary(r: ResponseDto): { icon: React.ReactNode; text: string } {
-  if (r.messageType === 'Image') return { icon: <IconImage />, text: r.content };
-  if (r.messageType === 'Button') {
-    try { const b = JSON.parse(r.content) as ButtonContent; return { icon: <IconLink />, text: `${b.message} (${faNum(b.buttons.length)} دکمه)` }; }
-    catch { return { icon: <IconLink />, text: 'پیام دکمه‌دار' }; }
-  }
-  return { icon: <IconText />, text: r.content };
-}
-
-export default function AutomationWizard({ id }: { id?: string }) {
+export default function AutomationWizard({ id, type }: { id?: string; type?: TriggerType }) {
   const router = useRouter();
   const { canEdit, ready } = useAuth();
+  const { accounts, selected, loading: accLoading } = useAccount();
   const editing = !!id;
 
-  const [accounts, setAccounts] = useState<Account[] | null>(null);
+  const [d, setD] = useState<Draft | null>(null);
   const [loadErr, setLoadErr] = useState('');
-  const [d, setD] = useState<Draft>(INITIAL);
+  const [step, setStep] = useState<StepId>('scope');
   const [touched, setTouched] = useState(false);
-  const [idx, setIdx] = useState(0);
   const [kwInput, setKwInput] = useState('');
   const [kwErr, setKwErr] = useState('');
-  const [sample, setSample] = useState('');
-  const [editor, setEditor] = useState<{ index: number | null; initial: ResponseDto | null } | null>(null);
   const [leaveAsk, setLeaveAsk] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveErrs, setSaveErrs] = useState<string[]>([]);
   const [limitHit, setLimitHit] = useState(false);
   const [done, setDone] = useState<string[] | null>(null);
+  const [overlap, setOverlap] = useState<{ list: KeywordConflict[]; word: string } | null>(null);
+  const [conflict, setConflict] = useState<{ list: KeywordConflict[]; apply: () => void; cancel: () => void } | null>(null);
+  const [resolving, setResolving] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
 
-  const upd = (p: Partial<Draft>) => { setD((x) => ({ ...x, ...p })); setTouched(true); };
+  const listHref = (d?.trigger ?? type) === 'Comment' ? '/dashboard/comments' : '/dashboard/dm';
+  const upd = (p: Partial<Draft>) => { setD((x) => (x ? { ...x, ...p } : x)); setTouched(true); };
 
-  /* ---- load accounts (+ the automation when editing) ---- */
+  /* ---- load ---- */
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || accLoading) return;
     let alive = true;
     (async () => {
       try {
-        const accs = await api<Account[]>('/api/accounts');
-        let a: Automation | null = null;
-        if (id) a = await api<Automation>(`/api/automations/${id}`);
-        if (!alive) return;
-        setAccounts(accs);
-        if (a) {
+        if (id) {
+          const a = await api<Automation>(`/api/automations/${id}`);
+          if (!alive) return;
+          const legacyGate = a.responses.some((r) => r.requireFollow);
           setD({
-            accountId: a.accountId, trigger: a.triggerType, keywords: a.keywords.split(',').filter(Boolean), matchType: a.matchType,
-            responses: a.responses, followEnabled: a.followUpAfterHours != null, followHours: a.followUpAfterHours ?? 3,
-            followText: a.followUpText ?? DEFAULT_FOLLOW_TEXT, priority: a.priority, isActive: a.isActive,
+            accountId: a.accountId, trigger: a.triggerType, dmScope: a.dmScope, commentScope: a.commentScope, postIds: a.postIds ?? [],
+            matchAll: a.matchAll, mode: a.matchAll ? 'all' : 'keywords', keywords: a.keywords.split(',').filter(Boolean), matchType: a.matchType,
+            channel: (a.replyChannel as string).includes(',') ? 'Comment, Dm' : a.replyChannel, publicReply: a.publicReplyText ?? '',
+            requireFollow: a.requireFollow || legacyGate, followText: a.followNoticeText ?? DEFAULT_FOLLOW_TEXT, followButton: a.followButtonText ?? DEFAULT_FOLLOW_BUTTON,
+            responses: a.responses.map((r) => ({ ...r, requireFollow: false })), priority: a.priority, isActive: a.isActive,
           });
-        } else if (accs.length === 1) {
-          setD((x) => ({ ...x, accountId: accs[0].id }));
+        } else if (selected) {
+          setD(initial(type ?? 'Dm', selected.id));
         }
       } catch (e) { if (alive) setLoadErr(errorText(e)); }
     })();
     return () => { alive = false; };
-  }, [id, ready]);
+  }, [id, type, ready, accLoading, selected?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  /* ---- steps ---- */
+  /* ---- steps (depend on choices) ---- */
   const steps: StepId[] = useMemo(() => {
-    const s: StepId[] = [];
-    if (!editing && (accounts?.length ?? 0) > 1) s.push('account');
-    s.push('trigger', 'keywords', 'match', 'replies', 'followup', 'review');
+    if (!d) return ['scope'];
+    const s: StepId[] = ['scope'];
+    if (d.trigger === 'Comment' && d.commentScope === 'SpecificPosts') s.push('posts');
+    s.push('keywords');
+    if (d.trigger === 'Comment') s.push('channel');
+    if (wantsDm(d)) s.push('follow', 'replies');
+    s.push('review');
     return s;
-  }, [editing, accounts]);
-  const step = steps[Math.min(idx, steps.length - 1)];
+  }, [d]);
+  const idx = Math.max(0, steps.indexOf(step));
+  const cur = steps[idx];
 
-  useEffect(() => { scrollRef.current?.scrollTo({ top: 0 }); }, [step]);
+  useEffect(() => { scrollRef.current?.scrollTo({ top: 0 }); }, [cur]);
+
+  // After saving: show the success message for 5 seconds, then go to the list.
+  useEffect(() => {
+    if (!done) return;
+    const t = setTimeout(() => router.replace(listHref), 5000);
+    return () => clearTimeout(t);
+  }, [done]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!touched || done) return;
     const h = (e: BeforeUnloadEvent) => { e.preventDefault(); };
@@ -125,77 +147,107 @@ export default function AutomationWizard({ id }: { id?: string }) {
     return () => window.removeEventListener('beforeunload', h);
   }, [touched, done]);
 
+  /* ---- dto + conflicts ---- */
+  function toDto(x: Draft, keywords = x.keywords, matchAll = x.matchAll): AutomationDto {
+    const dm = wantsDm(x);
+    return {
+      accountId: x.accountId, triggerType: x.trigger, keywords: keywords.join(','), matchType: x.matchType, priority: x.priority,
+      followUpAfterHours: null, followUpText: null, isActive: x.isActive,
+      responses: dm ? x.responses : [],
+      dmScope: x.dmScope, commentScope: x.commentScope, postIds: x.commentScope === 'SpecificPosts' ? x.postIds : [],
+      matchAll, replyChannel: x.trigger === 'Comment' ? x.channel : 'Dm',
+      publicReplyText: wantsPublic(x) ? x.publicReply.trim() : null,
+      requireFollow: dm && x.requireFollow,
+      followNoticeText: dm && x.requireFollow ? x.followText.trim() : null,
+      followButtonText: dm && x.requireFollow ? x.followButton.trim() : null,
+    };
+  }
+
+  async function findConflicts(keywords: string[], matchAll: boolean): Promise<{ conflicts: KeywordConflict[]; overlaps: KeywordConflict[] }> {
+    if (!d) return { conflicts: [], overlaps: [] };
+    try {
+      const r = await api<{ conflicts: KeywordConflict[]; overlaps: KeywordConflict[] }>(`/api/automations/conflicts${id ? `?id=${id}` : ''}`, { method: 'POST', body: toDto(d, keywords, matchAll) });
+      return { conflicts: r.conflicts ?? [], overlaps: r.overlaps ?? [] };
+    } catch { return { conflicts: [], overlaps: [] }; }          // the final save re-checks on the server anyway
+  }
+
+  async function deleteOld(list: KeywordConflict[]) {
+    const ids = [...new Set(list.map((c) => c.automationId))];
+    for (const x of ids) await api(`/api/automations/${x}`, { method: 'DELETE' });
+  }
+
+  async function resolveConflict() {
+    if (!conflict) return;
+    setResolving(true);
+    try { await deleteOld(conflict.list); const a = conflict.apply; setConflict(null); a(); }
+    catch (e) { setKwErr(errorText(e)); setConflict(null); }
+    finally { setResolving(false); }
+  }
+
   /* ---- keywords ---- */
-  function commitKeywords(raw: string): string[] {
+  async function commitKeywords(raw: string) {
+    if (!d) return;
     const parts = raw.split(/[,،\n]/).map((x) => x.trim()).filter(Boolean);
-    let list = [...d.keywords];
     let err = '';
+    const fresh: string[] = [];
     for (const p of parts) {
       if (p.length > MAX_KEYWORD_LEN) { err = `هر کلمه حداکثر ${faNum(MAX_KEYWORD_LEN)} حرف باشد.`; continue; }
-      if (list.some((k) => normalize(k) === normalize(p))) continue;
-      if (list.length >= MAX_KEYWORDS) { err = `حداکثر ${faNum(MAX_KEYWORDS)} کلمه می‌توانی اضافه کنی.`; break; }
-      list.push(p);
+      if (d.keywords.some((k) => normalize(k) === normalize(p)) || fresh.some((k) => normalize(k) === normalize(p))) continue;
+      if (d.keywords.length + fresh.length >= MAX_KEYWORDS) { err = `حداکثر ${faNum(MAX_KEYWORDS)} کلمه می‌توانی اضافه کنی.`; break; }
+      fresh.push(p);
     }
-    setKwErr(err);
-    if (list.length !== d.keywords.length) upd({ keywords: list });
-    setKwInput('');
-    return list;
+    setKwErr(err); setKwInput('');
+    if (fresh.length === 0) return;
+    const { conflicts, overlaps } = await findConflicts(fresh, false);
+    const apply = () => { upd({ keywords: [...d.keywords, ...fresh] }); if (overlaps.length) setOverlap({ list: overlaps, word: fresh[0] }); };
+    if (conflicts.length === 0) apply();
+    else setConflict({ list: conflicts, apply, cancel: () => undefined });
+  }
+
+  async function setMatchAll(v: boolean) {
+    if (!d) return;
+    upd({ matchAll: v, mode: v ? 'all' : 'keywords' });
+    if (!v) return;
+    // "any message" never needs a decision: just tell the user which existing automation will also answer.
+    const { overlaps } = await findConflicts([], true);
+    if (overlaps.length) setOverlap({ list: overlaps, word: '' });
   }
 
   /* ---- navigation ---- */
   const canNext = (() => {
-    switch (step) {
-      case 'account': return !!d.accountId;
-      case 'trigger': return d.trigger !== null;
-      case 'keywords': return d.keywords.length > 0 || kwInput.trim().length > 0;
+    if (!d) return false;
+    switch (cur) {
+      case 'posts': return d.postIds.length > 0;
+      case 'keywords': return d.mode === 'all' || (d.mode === 'keywords' && (d.keywords.length > 0 || kwInput.trim().length > 0));
+      case 'channel': return d.channel === 'Dm' || d.publicReply.trim().length > 0;
+      case 'follow': return !d.requireFollow || (d.followText.trim().length > 0 && d.followButton.trim().length > 0);
       case 'replies': return d.responses.length > 0;
-      case 'followup': return !d.followEnabled || (d.followHours >= 1 && d.followHours <= 23);
       default: return true;
     }
   })();
 
-  function next() {
-    if (step === 'keywords' && kwInput.trim()) commitKeywords(kwInput);
-    if (step === 'keywords' && d.keywords.length === 0 && !kwInput.trim()) return;
-    setIdx((i) => Math.min(i + 1, steps.length - 1));
+  async function next() {
+    if (cur === 'keywords' && kwInput.trim()) { await commitKeywords(kwInput); return; }
+    setStep(steps[Math.min(idx + 1, steps.length - 1)]);
   }
   function back() {
-    if (idx > 0) { setIdx(idx - 1); return; }
-    if (touched) setLeaveAsk(true); else router.push('/dashboard/automations');
-  }
-
-  /* ---- replies ---- */
-  function saveReply(r: ResponseDto) {
-    if (!editor) return;
-    const list = [...d.responses];
-    if (editor.index === null) list.push(r); else list[editor.index] = r;
-    upd({ responses: list });
-    setEditor(null);
-  }
-  function move(i: number, dir: -1 | 1) {
-    const j = i + dir;
-    if (j < 0 || j >= d.responses.length) return;
-    const list = [...d.responses];
-    [list[i], list[j]] = [list[j], list[i]];
-    upd({ responses: list });
+    if (idx > 0) { setStep(steps[idx - 1]); return; }
+    if (touched) setLeaveAsk(true); else router.push(listHref);
   }
 
   /* ---- save ---- */
-  async function save() {
-    if (!d.trigger) return;
+  async function save(force = false) {
+    if (!d) return;
     setSaving(true); setSaveErrs([]); setLimitHit(false);
-    const body: AutomationDto = {
-      accountId: d.accountId, triggerType: d.trigger, keywords: d.keywords.join(','), matchType: d.matchType,
-      priority: d.priority, followUpAfterHours: d.followEnabled ? d.followHours : null,
-      followUpText: d.followEnabled && d.followText.trim() ? d.followText.trim() : null,
-      isActive: d.isActive, responses: d.responses,
-    };
     try {
-      const r = await api<{ warnings?: string[] }>(editing ? `/api/automations/${id}` : '/api/automations', { method: editing ? 'PUT' : 'POST', body });
-      setTouched(false);
-      setDone(r.warnings ?? []);
+      const r = await api<{ warnings?: string[] }>(editing ? `/api/automations/${id}` : '/api/automations', { method: editing ? 'PUT' : 'POST', body: toDto(d) });
+      setTouched(false); setDone(r.warnings ?? []);
     } catch (e) {
       if (e instanceof ApiError) {
+        if (e.status === 409 && !force) {
+          const list = (e.data as { conflicts?: KeywordConflict[] } | null)?.conflicts;
+          if (list?.length) { setConflict({ list, apply: () => void save(true), cancel: () => undefined }); return; }
+        }
         setSaveErrs(e.errors.length ? e.errors : [e.message]);
         if (e.status === 402) setLimitHit(true);
       } else setSaveErrs([errorText(e)]);
@@ -204,42 +256,35 @@ export default function AutomationWizard({ id }: { id?: string }) {
 
   /* ---- guards ---- */
   if (ready && !canEdit) {
-    return <div className="auth"><Notice kind="warn">نقش «بیننده» اجازهٔ ساخت یا ویرایش اتوماسیون را ندارد.</Notice><Link href="/dashboard/automations" className="btn btn-primary">بازگشت</Link></div>;
+    return <div className="auth"><Notice kind="warn">نقش «بیننده» اجازهٔ ساخت یا ویرایش اتوماسیون را ندارد.</Notice><Link href={listHref} className="btn btn-primary">بازگشت</Link></div>;
   }
-  if (loadErr) return <div className="auth"><Notice kind="err">{loadErr}</Notice><Link href="/dashboard/automations" className="btn btn-primary">بازگشت</Link></div>;
-  if (!accounts || (editing && d.trigger === null)) return <div style={{ minHeight: '100dvh', display: 'grid', placeItems: 'center' }}><Spinner /></div>;
-  if (accounts.length === 0) {
+  if (loadErr) return <div className="auth"><Notice kind="err">{loadErr}</Notice><Link href="/dashboard" className="btn btn-primary">بازگشت</Link></div>;
+  if (!accLoading && accounts.length === 0) {
     return (
       <div className="auth">
         <h1>اول پیج را وصل کن</h1>
         <p className="muted">اتوماسیون روی یک پیج اینستاگرام کار می‌کند. وصل کردنش یک دقیقه طول می‌کشد.</p>
         <Link href="/dashboard/accounts" className="btn btn-primary">وصل کردن پیج</Link>
-        <Link href="/dashboard/automations" className="btn btn-ghost">بعداً</Link>
+        <Link href="/dashboard" className="btn btn-ghost">بعداً</Link>
       </div>
     );
   }
+  if (!d) return <div style={{ minHeight: '100dvh', display: 'grid', placeItems: 'center' }}><Spinner /></div>;
 
   /* ---- finished ---- */
   if (done) {
     return (
       <div className="wz"><div className="wz-scroll"><div className="wz-inner done-screen">
         <div className="done-check"><IconCheck /></div>
-        <h1>{editing ? 'تغییرات ذخیره شد' : 'اتوماسیون ساخته شد 🎉'}</h1>
-        <p className="muted">{d.isActive ? 'از همین الان به پیام‌های مشتری‌ها جواب می‌دهد.' : 'فعلاً خاموش است. از لیست اتوماسیون‌ها روشنش کن.'}</p>
+        <h1>{editing ? 'تغییرات با موفقیت ذخیره شد' : 'عملیات با موفقیت ثبت شد'}</h1>
         {done.map((w, i) => <Notice key={i} kind="warn">{w}</Notice>)}
-        <div className="stack" style={{ width: '100%' }}>
-          <Link href="/dashboard/automations" className="btn btn-primary btn-block">دیدن اتوماسیون‌ها</Link>
-          {!editing && <button className="btn btn-ghost btn-block" onClick={() => { setD({ ...INITIAL, accountId: d.accountId }); setIdx(0); setDone(null); setTouched(false); setSample(''); }}>ساخت یکی دیگر</button>}
-        </div>
       </div></div></div>
     );
   }
 
-  const trigger = d.trigger ?? 'Dm';
-  const isLast = step === 'review';
-  const accName = accounts.find((a) => a.id === d.accountId)?.username;
-  const sampleText = sample || d.keywords[0] || '';
-  const tryResult = sample.trim() ? isMatch(sample, d.keywords.length ? d.keywords : kwInput ? [kwInput] : [], d.matchType) : null;
+  const isLast = cur === 'review';
+  const acc = accounts.find((a) => a.id === d.accountId);
+  const noun = d.trigger === 'Comment' ? 'کامنت' : 'پیام';
 
   return (
     <div className="wz">
@@ -253,211 +298,178 @@ export default function AutomationWizard({ id }: { id?: string }) {
         </div>
       </div>
 
-      <div className="wz-scroll" ref={scrollRef}>
-        <div className="wz-inner" key={step}>
-          {step === 'account' && (
-            <>
-              <Ask title="این اتوماسیون برای کدام پیج است؟" sub="هر اتوماسیون فقط روی یک پیج کار می‌کند." />
-              <div role="radiogroup" aria-label="پیج" className="stack">
-                {accounts.map((a) => (
-                  <button key={a.id} role="radio" aria-checked={d.accountId === a.id} className="choice" onClick={() => upd({ accountId: a.id })}>
-                    <span className="item-ico"><IconInsta /></span>
-                    <span><b className="ltr">@{a.username}</b></span>
-                  </button>
-                ))}
-              </div>
-            </>
-          )}
+      <div className={`wz-scroll ${cur === 'replies' ? 'fill' : ''}`} ref={scrollRef}>
+        <div className={`wz-inner ${cur === 'replies' ? 'fill' : ''}`} key={cur}>
 
-          {step === 'trigger' && (
+          {cur === 'scope' && d.trigger === 'Dm' && (
             <>
-              <Ask title="چه اتفاقی اتوماسیون را شروع کند؟" sub="یکی را انتخاب کن. برای حالت دیگر بعداً می‌توانی اتوماسیون جدا بسازی." />
-              <div role="radiogroup" aria-label="نوع شروع" className="stack">
-                <button role="radio" aria-checked={d.trigger === 'Comment'} className="choice" onClick={() => upd({ trigger: 'Comment' })}>
-                  <span className="item-ico"><IconComment /></span>
-                  <span><b>کامنت زیر پست</b><span className="muted">وقتی کسی زیر پست یا ریلت کامنت می‌گذارد، جواب را در دایرکت برایش می‌فرستیم.</span></span>
-                </button>
-                <button role="radio" aria-checked={d.trigger === 'Dm'} className="choice" onClick={() => upd({ trigger: 'Dm' })}>
+              <Ask title="به کدام پیام‌ها جواب بدهیم؟" sub="مشخص کن اتوماسیون روی چه پیام‌هایی در دایرکت کار کند." />
+              <div role="radiogroup" aria-label="محدوده" className="stack">
+                <button role="radio" aria-checked={d.dmScope === 'AllMessages'} className="choice" onClick={() => upd({ dmScope: 'AllMessages' })}>
                   <span className="item-ico"><IconDm /></span>
-                  <span><b>پیام در دایرکت</b><span className="muted">وقتی کسی در دایرکت پیجت پیام می‌دهد، همان‌جا جواب می‌دهیم.</span></span>
+                  <span><b>هر پیامی که در دایرکت می‌آید</b><span className="muted">هر کسی در دایرکت پیج پیام بدهد، بررسی می‌شود.</span></span>
+                </button>
+                <button role="radio" aria-checked={d.dmScope === 'StoryReplyOnly'} className="choice" disabled>
+                  <span className="item-ico"><IconComment /></span>
+                  <span><b>فقط ریپلای روی استوری <span className="badge">به‌زودی</span></b><span className="muted">فقط وقتی کسی به استوری پیجت جواب می‌دهد.</span></span>
                 </button>
               </div>
-              {d.trigger === 'Comment' && (
-                <Tip title="خوب است بدانی">
-                  این اتوماسیون روی همهٔ پست‌ها و ریل‌های پیج کار می‌کند. اولین پیام به‌صورت «پاسخ خصوصی به کامنت» می‌رود؛ اینستاگرام ممکن است ارسال چند پیام پشت‌سرهم را قبل از جواب کاربر محدود کند، پس مهم‌ترین پیام را اول بگذار.
-                </Tip>
-              )}
             </>
           )}
 
-          {step === 'keywords' && (
+          {cur === 'scope' && d.trigger === 'Comment' && (
             <>
-              <Ask title={d.trigger === 'Comment' ? 'مشتری چه کلمه‌ای کامنت کند؟' : 'مشتری چه کلمه‌ای بنویسد؟'} sub="هر کلمه‌ای که بنویسی، اگر مشتری بگوید جواب می‌دهیم." />
-              <div className="field">
-                <label htmlFor="kw">کلمهٔ کلیدی</label>
-                <div className="row">
-                  <input id="kw" className="input grow" value={kwInput} placeholder="مثلاً: قیمت" enterKeyHint="done"
-                    onChange={(e) => { setKwInput(e.target.value); setKwErr(''); }}
-                    onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commitKeywords(kwInput); } }}
-                    onBlur={() => { if (kwInput.trim()) commitKeywords(kwInput); }} />
-                  <button className="btn btn-primary" style={{ minWidth: 64, padding: 0 }} onClick={() => commitKeywords(kwInput)} disabled={!kwInput.trim()} aria-label="افزودن کلمه"><IconPlus /></button>
-                </div>
-                {kwErr && <p className="field-err" role="alert">{kwErr}</p>}
-                <div className="counter">{faNum(d.keywords.length)} از {faNum(MAX_KEYWORDS)}</div>
-              </div>
-              {d.keywords.length > 0 && (
-                <div className="chips" aria-label="کلمات اضافه‌شده">
-                  {d.keywords.map((k) => (
-                    <span key={k} className="chip">{k}
-                      <button className="chip-x" aria-label={`حذف ${k}`} onClick={() => upd({ keywords: d.keywords.filter((x) => x !== k) })}><IconClose /></button>
-                    </span>
-                  ))}
-                </div>
-              )}
-              <div>
-                <p className="muted small" style={{ marginBottom: 8 }}>پیشنهاد (با یک ضربه اضافه می‌شود):</p>
-                <div className="chips">
-                  {SUGGESTIONS.filter((s) => !d.keywords.some((k) => normalize(k) === normalize(s))).map((s) => (
-                    <button key={s} className="chip chip-btn" onClick={() => commitKeywords(s)}>+ {s}</button>
-                  ))}
-                </div>
-              </div>
-              <Tip title="چند کلمه بگذار">
-                مشتری‌ها یک چیز را به چند شکل می‌گویند: «قیمت»، «چنده»، «price». هر کدام را جدا اضافه کن. فرق «ی/ي» و «ک/ك» و اعداد فارسی و انگلیسی را خودمان حساب می‌کنیم.
-              </Tip>
-            </>
-          )}
-
-          {step === 'match' && (
-            <>
-              <Ask title="کلمه چطور تشخیص داده شود؟" sub="این تنظیم مشخص می‌کند پیام مشتری چقدر باید شبیه کلمه‌ات باشد." />
-              <div role="radiogroup" aria-label="نوع تطبیق" className="stack">
-                <button role="radio" aria-checked={d.matchType === 'Contains'} className="choice" onClick={() => upd({ matchType: 'Contains' })}>
+              <Ask title="روی کدام کامنت‌ها اعمال شود؟" sub="این تنظیم روی کدام پست‌ها کار کند؟" />
+              <div role="radiogroup" aria-label="محدوده" className="stack">
+                <button role="radio" aria-checked={d.commentScope === 'AllPosts'} className="choice" onClick={() => upd({ commentScope: 'AllPosts' })}>
+                  <span className="item-ico"><IconComment /></span>
+                  <span><b>روی همهٔ پست‌ها</b><span className="muted">پست‌ها و ریل‌های فعلی و آینده.</span></span>
+                </button>
+                <button role="radio" aria-checked={d.commentScope === 'SpecificPosts'} className="choice" onClick={() => upd({ commentScope: 'SpecificPosts' })}>
                   <span className="item-ico"><IconCheck /></span>
-                  <span><b>اگر کلمه توی پیام بود <span className="badge badge-brand">پیشنهادی</span></b><span className="muted">«قیمت این چنده؟» هم جواب می‌گیرد، چون «قیمت» در آن هست.</span></span>
+                  <span><b>فقط پست‌های خاص</b><span className="muted">در مرحلهٔ بعد پست‌ها را با عکسشان انتخاب می‌کنی.</span></span>
                 </button>
-                <button role="radio" aria-checked={d.matchType === 'Exact'} className="choice" onClick={() => upd({ matchType: 'Exact' })}>
-                  <span className="item-ico"><IconCheck /></span>
-                  <span><b>فقط اگر دقیقاً همین بود</b><span className="muted">فقط وقتی کل پیام همان کلمه باشد جواب می‌دهیم، مثل «قیمت». «قیمت چنده؟» جواب نمی‌گیرد.</span></span>
+                <button role="radio" aria-checked={d.commentScope === 'Live'} className="choice" onClick={() => upd({ commentScope: 'Live' })}>
+                  <span className="item-ico"><IconDm /></span>
+                  <span><b>کامنت‌های لایو</b><span className="muted">وقتی پیجت لایو است و کسی کامنت می‌گذارد.</span></span>
                 </button>
-              </div>
-              <div className="card try">
-                <label htmlFor="try" className="label">امتحان کن</label>
-                <input id="try" className="input" placeholder="یک پیام نمونه بنویس…" value={sample} onChange={(e) => setSample(e.target.value)} />
-                {tryResult !== null && (
-                  <div className={`try-res ${tryResult ? 'yes' : 'no'}`} role="status">
-                    {tryResult ? '✓ این پیام جواب خودکار می‌گیرد' : '✕ این پیام جواب خودکار نمی‌گیرد'}
-                  </div>
-                )}
               </div>
             </>
           )}
 
-          {step === 'replies' && (
+          {cur === 'posts' && (
             <>
-              <Ask title="چه جوابی بفرستیم؟" sub="می‌توانی چند پیام پشت‌سرهم بسازی؛ به همین ترتیب فرستاده می‌شوند." />
-              {d.responses.length === 0 ? (
-                <div className="card" style={{ textAlign: 'center' }}>
-                  <p className="muted" style={{ marginBottom: 12 }}>هنوز پیامی نساخته‌ای. با یک متن ساده شروع کن.</p>
-                  <button className="btn btn-primary" onClick={() => setEditor({ index: null, initial: null })}><IconPlus style={{ width: 20, height: 20 }} /> ساخت اولین پیام</button>
-                </div>
+              <Ask title="روی کدام پست‌ها؟" sub="هر چند پست که می‌خواهی انتخاب کن." />
+              <PostPicker accountId={d.accountId} value={d.postIds} onChange={(v) => upd({ postIds: v })} />
+            </>
+          )}
+
+          {cur === 'keywords' && (
+            <>
+              <Ask title={d.trigger === 'Comment' ? 'به چه کامنت‌هایی جواب بدهیم؟' : 'به چه پیام‌هایی جواب بدهیم؟'}
+                sub="یا فقط وقتی کلمهٔ مشخصی بگویند، یا به همه." />
+              <div role="radiogroup" aria-label="نوع شرط" className="stack" style={{ gap: 10 }}>
+                <button role="radio" aria-checked={d.mode === 'keywords'} className="choice" onClick={() => void setMatchAll(false)}>
+                  <span className="item-ico"><IconCheck /></span>
+                  <span><b>ارسال پیام با کلمات کلیدی</b><span className="muted">فقط وقتی مشتری یکی از کلمه‌هایی که تعیین می‌کنی را بنویسد.</span></span>
+                </button>
+                <button role="radio" aria-checked={d.mode === 'all'} className="choice" onClick={() => void setMatchAll(true)}>
+                  <span className="item-ico"><IconCheck /></span>
+                  <span><b>ارسال پیام با هر {noun}ی که می‌آید</b><span className="muted">به همهٔ {noun}‌ها، بدون نیاز به کلمهٔ خاص.</span></span>
+                </button>
+              </div>
+              {d.mode !== 'keywords' ? (
+                null
               ) : (
                 <>
-                  <ul className="list">
-                    {d.responses.map((r, i) => {
-                      const s = responseSummary(r);
-                      return (
-                        <li key={i} className="card reply-card">
-                          <span className="item-ico">{s.icon}</span>
-                          <div className="grow">
-                            <div className="row" style={{ gap: 6, marginBottom: 2 }}>
-                              <span className="badge">پیام {faNum(i + 1)}</span>
-                              {r.requireFollow && <span className="badge badge-warn"><IconLock style={{ width: 12, height: 12 }} /> فقط فالوورها</span>}
-                            </div>
-                            <p className="txt">{s.text}</p>
-                          </div>
-                          <div className="reply-tools">
-                            <button className="icon-btn" aria-label="ویرایش" onClick={() => setEditor({ index: i, initial: r })}><IconEdit /></button>
-                            <button className="icon-btn" aria-label="حذف" onClick={() => upd({ responses: d.responses.filter((_, k) => k !== i) })}><IconTrash /></button>
-                          </div>
-                          {d.responses.length > 1 && (
-                            <div className="reply-tools">
-                              <button className="icon-btn" aria-label="بالا" disabled={i === 0} onClick={() => move(i, -1)}><IconUp /></button>
-                              <button className="icon-btn" aria-label="پایین" disabled={i === d.responses.length - 1} onClick={() => move(i, 1)}><IconDown /></button>
-                            </div>
-                          )}
-                        </li>
-                      );
-                    })}
-                  </ul>
-                  {d.responses.length < MAX_RESPONSES && (
-                    <button className="btn btn-ghost" onClick={() => setEditor({ index: null, initial: null })}><IconPlus style={{ width: 20, height: 20 }} /> پیام دیگر</button>
-                  )}
-                </>
-              )}
-              <Tip title="ایده">
-                مثلاً پیام اول: یک سلام و قیمت. پیام دوم: عکس محصول. پیام سوم: دکمهٔ «ثبت سفارش» با لینک. اگر می‌خواهی فقط فالوورها قیمت را ببینند، همان پیام را روی «فقط فالوورها» بگذار.
-              </Tip>
-            </>
-          )}
-
-          {step === 'followup' && (
-            <>
-              <Ask title="اگر جواب نداد، یادآوری بفرستیم؟" sub="گاهی مشتری پیام را می‌بیند و یادش می‌رود. یک یادآوری ملایم کمک می‌کند." />
-              <div className="card row" style={{ justifyContent: 'space-between' }}>
-                <div className="grow"><b>یادآوری خودکار</b><p className="muted small">اگر مشتری بعد از جواب ما پیامی نداد.</p></div>
-                <Switch checked={d.followEnabled} onChange={(v) => upd({ followEnabled: v })} label="یادآوری خودکار" />
-              </div>
-              {d.followEnabled && (
-                <>
                   <div className="field">
-                    <span className="label">بعد از چند ساعت؟</span>
-                    <div className="chips" role="radiogroup" aria-label="ساعت">
-                      {HOURS.map((h) => (
-                        <button key={h} role="radio" aria-checked={d.followHours === h} className={`chip ${d.followHours === h ? '' : 'chip-btn'}`} onClick={() => upd({ followHours: h })}>{faNum(h)} ساعت</button>
+                    <label htmlFor="kw">کلمهٔ کلیدی</label>
+                    <div className="row">
+                      <input id="kw" className="input grow" value={kwInput} placeholder="مثلاً: آدرس" enterKeyHint="done"
+                        onChange={(e) => { setKwInput(e.target.value); setKwErr(''); }}
+                        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void commitKeywords(kwInput); } }} />
+                      <button className="btn btn-primary" style={{ minWidth: 64, padding: 0 }} onClick={() => void commitKeywords(kwInput)} disabled={!kwInput.trim()} aria-label="افزودن کلمه"><IconPlus /></button>
+                    </div>
+                    {kwErr && <p className="field-err" role="alert">{kwErr}</p>}
+                    <div className="counter">{faNum(d.keywords.length)} از {faNum(MAX_KEYWORDS)}</div>
+                  </div>
+                  {d.keywords.length > 0 && (
+                    <div className="chips" aria-label="کلمات اضافه‌شده">
+                      {d.keywords.map((k) => (
+                        <span key={k} className="chip">{k}
+                          <button className="chip-x" aria-label={`حذف ${k}`} onClick={() => upd({ keywords: d.keywords.filter((x) => x !== k) })}><IconClose /></button>
+                        </span>
                       ))}
                     </div>
-                  </div>
-                  <div className="field">
-                    <label htmlFor="ft">متن یادآوری</label>
-                    <textarea id="ft" className="textarea" style={{ minHeight: 96 }} value={d.followText} onChange={(e) => upd({ followText: e.target.value })} />
-                  </div>
-                  <Tip title="چرا حداکثر ۲۳ ساعت؟">
-                    اینستاگرام فقط تا ۲۴ ساعت بعد از آخرین پیام مشتری اجازهٔ ارسال می‌دهد. اگر مشتری در این مدت خودش پیام بدهد، یادآوری ارسال نمی‌شود.
-                    {d.trigger === 'Comment' && <> برای اتوماسیون‌های کامنتی ممکن است اینستاگرام یادآوری را رد کند.</>}
+                  )}
+                  <Tip title="چند کلمه بگذار">
+                    مشتری‌ها یک چیز را به چند شکل می‌گویند. هر شکل را جدا اضافه کن. فرق «ی/ي»، «ک/ك» و اعداد فارسی و انگلیسی را خودمان حساب می‌کنیم.
                   </Tip>
                 </>
               )}
             </>
           )}
 
-          {step === 'review' && (
+          {cur === 'channel' && (
             <>
-              <Ask title="همه‌چیز آماده است" sub="مشتری گفتگو را این‌طور می‌بیند. اگر چیزی را می‌خواهی عوض کنی، روی «ویرایش» بزن." />
-              <ChatPreview trigger={trigger} sample={sampleText} responses={d.responses} />
-              <div className="card summary">
-                {accName && accounts.length > 1 && <Row k="پیج" v={`@${accName}`} />}
-                <Row k="شروع با" v={triggerLabel(trigger)} onEdit={() => setIdx(steps.indexOf('trigger'))} />
-                <Row k="کلمه‌ها" v={d.keywords.join('، ')} onEdit={() => setIdx(steps.indexOf('keywords'))} />
-                <Row k="تشخیص" v={d.matchType === 'Contains' ? 'اگر در پیام بود' : 'دقیقاً همین'} onEdit={() => setIdx(steps.indexOf('match'))} />
-                <Row k="پیام‌ها" v={`${faNum(d.responses.length)} پیام`} onEdit={() => setIdx(steps.indexOf('replies'))} />
-                <Row k="یادآوری" v={d.followEnabled ? `بعد از ${faNum(d.followHours)} ساعت` : 'ندارد'} onEdit={() => setIdx(steps.indexOf('followup'))} />
+              <Ask title="جواب کجا فرستاده شود؟" sub="زیر خود کامنت، در دایرکت، یا هر دو." />
+              <div role="radiogroup" aria-label="محل پاسخ" className="stack">
+                <button role="radio" aria-checked={d.channel === 'Comment'} className="choice" onClick={() => upd({ channel: 'Comment' })}>
+                  <span className="item-ico"><IconComment /></span>
+                  <span><b>فقط زیر کامنت</b><span className="muted">یک جواب کوتاه عمومی زیر همان کامنت.</span></span>
+                </button>
+                <button role="radio" aria-checked={d.channel === 'Dm'} className="choice" onClick={() => upd({ channel: 'Dm' })}>
+                  <span className="item-ico"><IconDm /></span>
+                  <span><b>فقط در دایرکت</b><span className="muted">پیام خصوصی برای کسی که کامنت گذاشته.</span></span>
+                </button>
+                <button role="radio" aria-checked={d.channel === 'Comment, Dm'} className="choice" onClick={() => upd({ channel: 'Comment, Dm' })}>
+                  <span className="item-ico"><IconCheck /></span>
+                  <span><b>هر دو <span className="badge badge-brand">پیشنهادی</span></b><span className="muted">زیر کامنت می‌نویسیم «در دایرکت فرستادیم» و جواب اصلی را در دایرکت می‌فرستیم.</span></span>
+                </button>
               </div>
-              <details className="adv">
-                <summary>تنظیمات پیشرفته</summary>
-                <div className="stack">
-                  <div className="field">
-                    <label htmlFor="pr">اولویت</label>
-                    <input id="pr" className="input" type="number" min={0} max={99} inputMode="numeric" value={d.priority}
-                      onChange={(e) => upd({ priority: Math.max(0, Math.min(99, Number(e.target.value) || 0)) })} />
-                    <p className="hint">اگر یک پیام با چند اتوماسیون جور شد، عدد کمتر برنده است. معمولاً همان ۰ را بگذار.</p>
+              {d.channel !== 'Dm' && (
+                <div className="field">
+                  <label htmlFor="pub">متن جواب زیر کامنت</label>
+                  <textarea id="pub" className="textarea" style={{ minHeight: 96 }} maxLength={500} placeholder="مثلاً: ممنون! جواب را در دایرکت فرستادیم 🙏"
+                    value={d.publicReply} onChange={(e) => upd({ publicReply: e.target.value })} />
+                  <div className="chips" aria-label="ایموجی">
+                    {EMOJIS.map((e) => <button key={e} type="button" className="chip chip-btn" aria-label={`افزودن ${e}`} onClick={() => upd({ publicReply: d.publicReply + e })}>{e}</button>)}
                   </div>
-                  <div className="row" style={{ justifyContent: 'space-between' }}>
-                    <div><b>روشن باشد</b><p className="muted small">می‌توانی بعداً از لیست خاموشش کنی.</p></div>
-                    <Switch checked={d.isActive} onChange={(v) => upd({ isActive: v })} label="فعال بودن" />
-                  </div>
+                  <p className="hint">زیر کامنت فقط یک جواب متنی (با ایموجی) ممکن است؛ عکس، ویدیو و دکمه نمی‌شود.</p>
                 </div>
-              </details>
+              )}
+            </>
+          )}
+
+          {cur === 'follow' && (
+            <>
+              <Ask title="فقط برای کسانی که فالو کرده‌اند؟" sub="اگر روشن کنی، اول بررسی می‌کنیم مشتری پیجت را فالو کرده یا نه." />
+              <div className="card row" style={{ justifyContent: 'space-between' }}>
+                <div className="grow"><b>فقط برای فالوورها</b><p className="muted small">کسی که فالو نکرده، اول پیام زیر را می‌گیرد.</p></div>
+                <Switch checked={d.requireFollow} onChange={(v) => upd({ requireFollow: v })} label="فقط برای فالوورها" />
+              </div>
+              {d.requireFollow && (
+                <>
+                  <div className="field">
+                    <label htmlFor="fn">پیامی که به فالو نکرده‌ها می‌رود</label>
+                    <textarea id="fn" className="textarea" style={{ minHeight: 100 }} maxLength={MAX_TEXT} value={d.followText} onChange={(e) => upd({ followText: e.target.value })} />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="fb">متن دکمهٔ زیر پیام</label>
+                    <input id="fb" className="input" maxLength={MAX_BUTTON_TITLE} value={d.followButton} onChange={(e) => upd({ followButton: e.target.value })} />
+                    <p className="hint">مشتری بعد از فالو کردن روی این دکمه می‌زند.</p>
+                  </div>
+                  <ChatPreview trigger="Dm" sample="…" responses={[]} gate={{ text: d.followText || '…', button: d.followButton || '…' }} />
+                  <Tip title="چطور کار می‌کند">
+                    بعد از زدن دکمه، دوباره بررسی می‌کنیم. اگر فالو کرده باشد، پیام‌های بعدی را می‌فرستیم؛ اگر نه، همین پیام را دوباره می‌فرستیم.
+                  </Tip>
+                </>
+              )}
+            </>
+          )}
+
+          {cur === 'replies' && (
+            <>
+              <div className="wz-ask"><Logo size={34} /><div className="wz-q"><h2 style={{ fontSize: '1.1rem' }}>چه جوابی بفرستیم؟</h2><p className="muted small">پیام‌ها به همین ترتیب فرستاده می‌شوند. روی هر پیام بزن تا ویرایش، حذف یا جابه‌جایش کنی.</p></div></div>
+              <MessageBuilder value={d.responses} onChange={(v) => upd({ responses: v })}
+                firstHint={d.trigger === 'Comment' ? 'اولین پیام به‌صورت «پاسخ خصوصی به کامنت» می‌رود و فقط متن و دکمه می‌تواند باشد؛ مهم‌ترین پیام را اول بگذار.' : undefined} />
+            </>
+          )}
+
+          {cur === 'review' && (
+            <>
+              <Ask title="همه‌چیز آماده است" sub="مشتری گفتگو را این‌طور می‌بیند." />
+              <ChatPreview trigger={d.trigger} sample={d.keywords[0] || (d.matchAll ? 'هر متنی' : '')} responses={wantsDm(d) ? d.responses : []}
+                publicReply={wantsPublic(d) ? d.publicReply : null}
+                gate={wantsDm(d) && d.requireFollow ? { text: d.followText, button: d.followButton } : null} />
+              <div className="card summary">
+                {acc && accounts.length > 1 && <Row k="پیج" v={`@${acc.username}`} />}
+                {d.trigger === 'Comment' && <Row k="روی" v={d.commentScope === 'AllPosts' ? 'همهٔ پست‌ها' : d.commentScope === 'Live' ? 'کامنت‌های لایو' : `${faNum(d.postIds.length)} پست انتخابی`} onEdit={() => setStep('scope')} />}
+                <Row k="شرط" v={d.matchAll ? `هر ${noun}ی` : d.keywords.join('، ')} onEdit={() => setStep('keywords')} />
+                {d.trigger === 'Comment' && <Row k="پاسخ در" v={d.channel === 'Comment' ? 'زیر کامنت' : d.channel === 'Dm' ? 'دایرکت' : 'زیر کامنت و دایرکت'} onEdit={() => setStep('channel')} />}
+                {wantsDm(d) && <Row k="فقط فالوورها" v={d.requireFollow ? 'بله' : 'نه'} onEdit={() => setStep('follow')} />}
+                {wantsDm(d) && <Row k="پیام‌ها" v={d.responses.map(previewText).slice(0, 2).join(' | ').slice(0, 60) + (d.responses.length > 2 ? '…' : '')} onEdit={() => setStep('replies')} />}
+              </div>
               {saveErrs.length > 0 && (
                 <div className="notice notice-err" role="alert" style={{ display: 'block' }}>
                   <ul>{saveErrs.map((m, i) => <li key={i}>{m}</li>)}</ul>
@@ -471,19 +483,22 @@ export default function AutomationWizard({ id }: { id?: string }) {
 
       <div className="wz-foot">
         <div className="wz-foot-in">
-          <button className="btn btn-primary btn-block" disabled={!canNext || saving} onClick={isLast ? save : next}>
+          <button className="btn btn-primary btn-block" disabled={!canNext || saving} onClick={isLast ? () => void save() : () => void next()}>
             {isLast ? (saving ? 'در حال ذخیره…' : editing ? 'ذخیرهٔ تغییرات' : 'ذخیره و فعال‌سازی') : 'ادامه'}
           </button>
-          {step === 'keywords' && !canNext && <p className="hint" style={{ textAlign: 'center' }}>حداقل یک کلمه لازم است.</p>}
-          {step === 'replies' && !canNext && <p className="hint" style={{ textAlign: 'center' }}>حداقل یک پیام بساز تا ادامه بدهی.</p>}
+          {cur === 'keywords' && !canNext && <p className="hint" style={{ textAlign: 'center' }}>{d.mode === null ? 'یکی از دو گزینه را انتخاب کن.' : 'حداقل یک کلمه لازم است.'}</p>}
+          {cur === 'posts' && !canNext && <p className="hint" style={{ textAlign: 'center' }}>حداقل یک پست را انتخاب کن.</p>}
+          {cur === 'replies' && !canNext && <p className="hint" style={{ textAlign: 'center' }}>حداقل یک پیام بساز تا ادامه بدهی.</p>}
         </div>
       </div>
 
-      <ReplyEditor open={!!editor} initial={editor?.initial ?? null} trigger={trigger}
-        isFirst={editor ? (editor.index ?? d.responses.length) === 0 : false} onSave={saveReply} onClose={() => setEditor(null)} />
-      <ConfirmSheet open={leaveAsk} onClose={() => setLeaveAsk(false)} title="از ساخت اتوماسیون خارج می‌شوی؟"
-        text="تغییراتی که داده‌ای ذخیره نشده‌اند و از بین می‌روند." confirmLabel="خروج" danger
-        onConfirm={() => { setTouched(false); router.push('/dashboard/automations'); }} />
+      <ConflictSheet conflicts={conflict?.list ?? null} busy={resolving}
+        onDeleteOld={() => void resolveConflict()}
+        onGiveUp={() => { conflict?.cancel(); setConflict(null); }} />
+      <OverlapSheet overlaps={overlap?.list ?? null} newKeyword={overlap?.word ?? ''} onClose={() => setOverlap(null)} />
+      <ConfirmSheet open={leaveAsk} onClose={() => setLeaveAsk(false)} title="از ساخت خارج می‌شوی؟"
+        text="تغییراتی که ذخیره نشده‌اند از بین می‌روند." confirmLabel="خروج" danger
+        onConfirm={() => { setTouched(false); router.push(listHref); }} />
     </div>
   );
 }

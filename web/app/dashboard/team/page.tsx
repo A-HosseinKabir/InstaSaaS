@@ -57,7 +57,7 @@ export default function TeamPage() {
 
   return (
     <>
-      <PageHeader title="تیم" sub="دیگران را دعوت کن تا کمکت کنند." back="/dashboard/more"
+      <PageHeader title="تیم" sub="دیگران را دعوت کن تا کمکت کنند." back="/dashboard/settings"
         action={isOwner ? <button className="btn btn-primary btn-sm" onClick={() => { setInvite(true); setFormErr(''); }}><IconPlus style={{ width: 18, height: 18 }} /> دعوت</button> : undefined} />
 
       {loading ? <Skeleton h={76} n={3} /> : error || !data ? <ErrorBox text={error ?? 'خطا'} onRetry={reload} /> : (

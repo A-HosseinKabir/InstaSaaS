@@ -5,6 +5,8 @@ using InstaSaaS.Domain;
 using InstaSaaS.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 
+using InstaSaaS.Infrastructure.BoxApi;
+
 namespace InstaSaaS.Engine;
 
 // Normalized event: the webhook parser converts raw BoxAPI JSON into this.
@@ -16,16 +18,32 @@ public record IncomingEvent(
     string SenderUsername,
     string Text,
     string? MediaId = null,
-    string? CommentId = null);   // for comments: needed for private_reply
+    string? CommentId = null,    // for comments: needed for private_reply
+    string? MediaProductType = null,   // comments: FEED / REELS / STORY / LIVE ... (as sent by the provider)
+    bool IsStoryReply = false);        // DMs: reply to a story (not detectable yet: payload shape unknown)
 
 public record FollowResult(Guid BoxAccountId, string CustomerId, bool IsFollowing);
+
+// Answer of an async BoxAPI action (event_type "action.list_posts" / "action.get_profile"); stored for the dashboard.
+public record ActionResultEvent(string ExternalEventId, Guid BoxAccountId, string Kind, bool Success, string? ResultJson, string? ErrorJson);
+
+// A click on a postback button in a DM (BoxAPI event "messaging_postbacks"; data.postback.payload is what we put on the button).
+public record PostbackEvent(string ExternalEventId, Guid BoxAccountId, string SenderIgId, string Payload);
+
+// Payload of a user-defined "text button": clicking it behaves as if the customer typed that text in the DM.
+public static class ButtonPayloads
+{
+    public const string Say = "say:";
+    public const int MaxSayText = 200;
+}
 
 public interface IInstagramGateway
 {
     Task RequestFollowStatusAsync(InstagramAccount a, string customerId, CancellationToken ct);
     Task SendAsync(InstagramAccount a, IncomingEvent src, Response r, bool isFirst, CancellationToken ct);
-    Task SendTextAsync(InstagramAccount a, IncomingEvent src, string text, bool isFirst, CancellationToken ct);
+    Task SendTextAsync(InstagramAccount a, IncomingEvent src, string text, bool isFirst, CancellationToken ct, IEnumerable<BoxButton>? buttons = null);
     Task SendDirectTextAsync(InstagramAccount a, string recipientId, string text, CancellationToken ct); // used by follow-up worker
+    Task ReplyToCommentAsync(InstagramAccount a, string commentId, string text, CancellationToken ct);   // public reply under the comment
 }
 
 public static class KeywordMatcher
@@ -62,6 +80,25 @@ public static class KeywordMatcher
         foreach (var k in SplitKeywords(keywords))
             if (type == MatchType.Exact ? t == k : t.Contains(k)) return true;
         return false;
+    }
+}
+
+public static class AutomationScope
+{
+    public static IEnumerable<string> SplitIds(string? ids) =>
+        (ids ?? "").Split(new[] { ',', ';', ' ', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+    // Does this automation apply to this event, before looking at keywords?
+    public static bool InScope(Automation a, IncomingEvent ev)
+    {
+        if (ev.Type == TriggerType.Dm) return a.DmScope != DmScope.StoryReplyOnly || ev.IsStoryReply;
+        var live = string.Equals(ev.MediaProductType, "LIVE", StringComparison.OrdinalIgnoreCase);
+        return a.CommentScope switch
+        {
+            CommentScope.Live => live,
+            CommentScope.SpecificPosts => !live && ev.MediaId is not null && SplitIds(a.PostIds).Contains(ev.MediaId),
+            _ => !live
+        };
     }
 }
 
@@ -112,34 +149,62 @@ public class AutomationProcessor
             if (!SubscriptionRules.IsActive(tenant, DateTime.UtcNow))
             { await LogAsync(account.Id, ev.Type, "skipped", "subscription inactive", ct); return; }
 
-            var automations = await _db.Automations.IgnoreQueryFilters()
+            var candidates = await _db.Automations.IgnoreQueryFilters()
                 .Include(a => a.Responses)
                 .Where(a => a.AccountId == account.Id && a.IsActive && a.TriggerType == ev.Type)
                 .OrderBy(a => a.Priority).ThenBy(a => a.Id)
                 .ToListAsync(ct);
 
-            var hit = automations.FirstOrDefault(a => KeywordMatcher.IsMatch(ev.Text, a.Keywords, a.MatchType));
-            if (hit is null) return;                              // lowest Priority number wins
+            // Every matching automation runs (ordered by Priority): a customer who says a word that is covered by a
+            // keyword automation AND by an "any message" automation gets both answers.
+            var hits = candidates.Where(a => AutomationScope.InScope(a, ev)
+                && (a.MatchAll || KeywordMatcher.IsMatch(ev.Text, a.Keywords, a.MatchType))).ToList();
+            if (hits.Count == 0) return;
 
             var first = true;                                     // first message of a comment trigger must be a private_reply
-            foreach (var r in hit.Responses.OrderBy(r => r.SortOrder))
+            var gateStarted = false;                              // only one follow-gate per event (the gate resumes a single automation)
+            var publicSent = new HashSet<string>();
+            foreach (var hit in hits)
             {
-                if (r.RequireFollow)
-                {
-                    // follow_status is async: persist state, resume in FollowGateService.ResolveAsync when the webhook answers
-                    await _followGate.BeginAsync(account, hit, ev, r.SortOrder, firstSent: !first, ct);
-                    return;
-                }
-                await _ig.SendAsync(account, ev, r, first, ct);
-                first = false;
-            }
+                var wantPublic = ev.Type == TriggerType.Comment && hit.ReplyChannel.HasFlag(ReplyChannel.Comment);
+                var wantDm = ev.Type == TriggerType.Dm || hit.ReplyChannel.HasFlag(ReplyChannel.Dm);
 
-            if (hit.FollowUpAfterHours is > 0)
-                _db.PendingFollowUps.Add(new PendingFollowUp
+                if (wantPublic && ev.CommentId is not null && !string.IsNullOrWhiteSpace(hit.PublicReplyText) && publicSent.Add(hit.PublicReplyText!))
+                    await _ig.ReplyToCommentAsync(account, ev.CommentId, hit.PublicReplyText!, ct);
+
+                if (!wantDm) continue;
+
+                if (hit.RequireFollow)
                 {
-                    AccountId = account.Id, AutomationId = hit.Id, IgUserId = ev.SenderIgId,
-                    SentAt = DateTime.UtcNow, DueAt = DateTime.UtcNow.AddHours(hit.FollowUpAfterHours.Value)
-                });
+                    // follow-gate is its own step: check first, send the messages only for followers (resumed in FollowGateService)
+                    if (gateStarted) continue;
+                    gateStarted = true;
+                    await _followGate.BeginAsync(account, hit, ev, 0, firstSent: !first, ct);
+                    continue;
+                }
+
+                var stopped = false;
+                foreach (var r in hit.Responses.OrderBy(r => r.SortOrder))
+                {
+                    if (r.RequireFollow)
+                    {
+                        // follow_status is async: persist state, resume in FollowGateService.ResolveAsync when the webhook answers
+                        if (!gateStarted) { gateStarted = true; await _followGate.BeginAsync(account, hit, ev, r.SortOrder, firstSent: !first, ct); }
+                        stopped = true;
+                        break;
+                    }
+                    await _ig.SendAsync(account, ev, r, first, ct);
+                    first = false;
+                }
+                if (stopped) continue;
+
+                if (hit.FollowUpAfterHours is > 0)
+                    _db.PendingFollowUps.Add(new PendingFollowUp
+                    {
+                        AccountId = account.Id, AutomationId = hit.Id, IgUserId = ev.SenderIgId,
+                        SentAt = DateTime.UtcNow, DueAt = DateTime.UtcNow.AddHours(hit.FollowUpAfterHours.Value)
+                    });
+            }
             await _db.SaveChangesAsync(ct);
             await LogAsync(account.Id, ev.Type, "ok", null, ct);
         }
@@ -160,7 +225,9 @@ public class AutomationProcessor
 
 public class FollowGateService
 {
-    private const string NoticeText = "برای دریافت این پیام ابتدا پیج را دنبال کنید و دوباره پیام بدهید 🙏";
+    public const string RetryPayloadPrefix = "follow_retry:";
+    private const string NoticeText = "برای دریافت این پیام ابتدا پیج را دنبال کنید، سپس روی دکمه‌ی زیر بزنید 🙏";
+    private const string RetryButtonTitle = "دنبال کردم ✅";
     private readonly AppDbContext _db;
     private readonly IInstagramGateway _ig;
     private readonly ILogger<FollowGateService> _log;
@@ -177,32 +244,60 @@ public class FollowGateService
         await _ig.RequestFollowStatusAsync(acc, ev.SenderIgId, ct);
     }
 
+    // The user pressed "I followed": re-open the stored check and ask BoxAPI for the follow status again.
+    // The answer arrives as a FollowResult and goes through ResolveAsync (sends the gated messages, or the notice again).
+    public async Task RetryAsync(PostbackEvent p, CancellationToken ct)
+    {
+        if (!p.Payload.StartsWith(RetryPayloadPrefix, StringComparison.Ordinal)
+            || !Guid.TryParse(p.Payload[RetryPayloadPrefix.Length..], out var checkId)) return;
+        var acc = await _db.InstagramAccounts.IgnoreQueryFilters().FirstOrDefaultAsync(a => a.BoxAccountId == p.BoxAccountId && a.IsActive, ct);
+        if (acc is null) return;
+
+        var now = DateTime.UtcNow;
+        var oldest = now.AddHours(-23);                            // inside Instagram's 24h messaging window
+        // Atomic claim: a duplicate click/webhook finds Done=false and does nothing.
+        // FirstSent=true because the notice already opened the conversation (it used the private reply for comments).
+        var claimed = await _db.FollowChecks
+            .Where(c => c.Id == checkId && c.AccountId == acc.Id && c.SenderIgId == p.SenderIgId && c.Done && c.CreatedAt > oldest)
+            .ExecuteUpdateAsync(s => s.SetProperty(c => c.Done, false).SetProperty(c => c.CreatedAt, now).SetProperty(c => c.FirstSent, true), ct);
+        if (claimed == 0) return;
+        await _ig.RequestFollowStatusAsync(acc, p.SenderIgId, ct);
+    }
+
     public async Task ResolveAsync(FollowResult r, CancellationToken ct)
     {
         var acc = await _db.InstagramAccounts.IgnoreQueryFilters().FirstOrDefaultAsync(a => a.BoxAccountId == r.BoxAccountId, ct);
         if (acc is null) return;
 
         var cutoff = DateTime.UtcNow.AddMinutes(-10);
-        var chk = await _db.FollowChecks
+        // AsNoTracking + atomic claim: always sees fresh values and a duplicate webhook can't be processed twice.
+        var chk = await _db.FollowChecks.AsNoTracking()
             .Where(c => c.AccountId == acc.Id && c.SenderIgId == r.CustomerId && !c.Done && c.CreatedAt > cutoff)
             .OrderByDescending(c => c.CreatedAt).FirstOrDefaultAsync(ct);
         if (chk is null) return;                                   // stale or duplicate result
-        chk.Done = true;
-        await _db.SaveChangesAsync(ct);
+        var claimed = await _db.FollowChecks.Where(c => c.Id == chk.Id && !c.Done)
+            .ExecuteUpdateAsync(s => s.SetProperty(c => c.Done, true), ct);
+        if (claimed == 0) return;
 
         var ev = new IncomingEvent($"resume:{chk.Id}", acc.BoxAccountId, chk.EventType, chk.SenderIgId, chk.SenderUsername, chk.Text, null, chk.CommentId);
         try
         {
+            var auto = await _db.Automations.IgnoreQueryFilters().Include(a => a.Responses).FirstAsync(a => a.Id == chk.AutomationId, ct);
             if (!r.IsFollowing)
             {
+                await _db.FollowChecks.Where(c => c.Id == chk.Id).ExecuteUpdateAsync(s => s.SetProperty(c => c.WasNotFollowing, true), ct);
+                var noticeText = string.IsNullOrWhiteSpace(auto.FollowNoticeText) ? NoticeText : auto.FollowNoticeText!;
+                var buttonTitle = string.IsNullOrWhiteSpace(auto.FollowButtonText) ? RetryButtonTitle : auto.FollowButtonText!;
                 // NOTE: for comment triggers this consumes the single private reply allowed per comment.
-                await _ig.SendTextAsync(acc, ev, NoticeText, !chk.FirstSent, ct);
+                var retryButton = new[] { new BoxButton("postback", buttonTitle, RetryPayloadPrefix + chk.Id) };
+                await _ig.SendTextAsync(acc, ev, noticeText, !chk.FirstSent, ct, retryButton);
                 _db.Logs.Add(new LogEntry { AccountId = acc.Id, EventType = chk.EventType.ToString(), Status = "follow_required" });
                 await _db.SaveChangesAsync(ct);
                 return;
             }
 
-            var auto = await _db.Automations.IgnoreQueryFilters().Include(a => a.Responses).FirstAsync(a => a.Id == chk.AutomationId, ct);
+            if (chk.WasNotFollowing)                                // a follower we won through the follow-gate
+                await _db.FollowChecks.Where(c => c.Id == chk.Id).ExecuteUpdateAsync(s => s.SetProperty(c => c.Converted, true), ct);
             var first = !chk.FirstSent;
             foreach (var resp in auto.Responses.Where(x => x.SortOrder >= chk.ResumeFromSort).OrderBy(x => x.SortOrder))
             {
@@ -228,7 +323,7 @@ public class FollowGateService
     }
 }
 
-// Work items: IncomingEvent (message/comment) or FollowResult (async follow-status answer).
+// Work items: IncomingEvent (message/comment), FollowResult (async follow-status answer) or PostbackEvent (button click).
 // In-memory: items still queued are lost on restart (see "known limitations").
 public class EventQueue
 {
@@ -256,11 +351,42 @@ public class EventWorker : BackgroundService
                     var sp = scope.ServiceProvider;
                     if (item is IncomingEvent e) await sp.GetRequiredService<AutomationProcessor>().ProcessAsync(e, ct);
                     else if (item is FollowResult f) await sp.GetRequiredService<FollowGateService>().ResolveAsync(f, ct);
+                    else if (item is ActionResultEvent ar) await sp.GetRequiredService<ActionResultService>().StoreAsync(ar, ct);
+                    else if (item is PostbackEvent pb)
+                    {
+                        if (pb.Payload.StartsWith(ButtonPayloads.Say, StringComparison.Ordinal))
+                        {
+                            var said = pb.Payload[ButtonPayloads.Say.Length..].Trim();
+                            if (said.Length > 0)
+                                await sp.GetRequiredService<AutomationProcessor>().ProcessAsync(
+                                    new IncomingEvent(pb.ExternalEventId, pb.BoxAccountId, TriggerType.Dm, pb.SenderIgId, "", said), ct);
+                        }
+                        else await sp.GetRequiredService<FollowGateService>().RetryAsync(pb, ct);
+                    }
                 }
                 catch (OperationCanceledException) { throw; }
                 catch (Exception ex) { _log.LogError(ex, "Worker item failed"); }   // one bad item must not kill the loop
             }
         }
         catch (OperationCanceledException) { /* shutting down */ }
+    }
+}
+
+public class ActionResultService
+{
+    private readonly AppDbContext _db;
+    private readonly ILogger<ActionResultService> _log;
+    public ActionResultService(AppDbContext db, ILogger<ActionResultService> log) { _db = db; _log = log; }
+
+    public async Task StoreAsync(ActionResultEvent e, CancellationToken ct)
+    {
+        // Logged in full on purpose: the field names of these payloads are not documented, so we may need to adjust the parsers.
+        _log.LogInformation("BoxAPI action result {Kind} success={Success} result={Result} error={Error}", e.Kind, e.Success, e.ResultJson, e.ErrorJson);
+        var acc = await _db.InstagramAccounts.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(a => a.BoxAccountId == e.BoxAccountId, ct);
+        if (acc is null) return;
+        var row = await _db.ActionResults.FirstOrDefaultAsync(r => r.AccountId == acc.Id && r.Kind == e.Kind, ct);
+        if (row is null) { row = new BoxActionResult { AccountId = acc.Id, Kind = e.Kind }; _db.ActionResults.Add(row); }
+        row.Success = e.Success; row.ResultJson = e.ResultJson; row.ErrorJson = e.ErrorJson; row.UpdatedAt = DateTime.UtcNow;
+        await _db.SaveChangesAsync(ct);
     }
 }

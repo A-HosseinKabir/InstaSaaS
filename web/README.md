@@ -4,7 +4,7 @@
 ```
 cd web
 copy .env.example .env.local      (در لینوکس/مک: cp)
-npm install
+npm install   (نیاز به Node 20.9 یا بالاتر)
 npm run dev
 ```
 بعد http://localhost:3000 را باز کن.

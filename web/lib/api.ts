@@ -11,10 +11,12 @@ export const tokenStore = {
 export class ApiError extends Error {
   status: number;
   errors: string[];
-  constructor(status: number, message: string, errors: string[] = []) {
+  data: unknown;                       // parsed JSON body of the error response (e.g. the 409 keyword conflicts)
+  constructor(status: number, message: string, errors: string[] = [], data: unknown = null) {
     super(message);
     this.status = status;
     this.errors = errors;
+    this.data = data;
   }
 }
 
@@ -73,11 +75,34 @@ export async function api<T = unknown>(
 
   if (!res.ok) {
     const { message, errors } = extractMessages(data);
-    throw new ApiError(res.status, message || DEFAULT_MESSAGES[res.status] || 'مشکلی پیش آمد. دوباره امتحان کنید.', errors);
+    throw new ApiError(res.status, message || DEFAULT_MESSAGES[res.status] || 'مشکلی پیش آمد. دوباره امتحان کنید.', errors, data);
   }
   return data as T;
 }
 
 export function errorText(e: unknown): string {
   return e instanceof ApiError ? e.message : 'مشکلی پیش آمد. دوباره امتحان کنید.';
+}
+
+export type UploadKind = 'image' | 'audio' | 'video';
+export const UPLOAD_LIMITS: Record<UploadKind, number> = { image: 8, audio: 25, video: 25 };
+
+// Multipart upload to OUR server. Returns the public URL that goes into the message.
+export async function uploadFile(file: Blob & { name?: string }, kind: UploadKind, filename?: string, onWarning?: (w: string) => void): Promise<string> {
+  const name = filename ?? file.name ?? 'file';
+  if (file.size > UPLOAD_LIMITS[kind] * 1024 * 1024) throw new ApiError(400, `حجم فایل باید کمتر از ${UPLOAD_LIMITS[kind]} مگابایت باشد.`);
+  const fd = new FormData();
+  fd.append('kind', kind);
+  fd.append('file', file, name);
+  const t = tokenStore.get();
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}/api/uploads`, { method: 'POST', headers: t ? { Authorization: `Bearer ${t}` } : {}, body: fd });
+  } catch { throw new ApiError(0, 'آپلود انجام نشد. اینترنت خود را بررسی کنید.'); }
+  const text = await res.text();
+  let data: { url?: string; error?: string; warning?: string } | null = null;
+  try { data = text ? JSON.parse(text) : null; } catch { data = null; }
+  if (!res.ok || !data?.url) throw new ApiError(res.status, data?.error || DEFAULT_MESSAGES[res.status] || 'آپلود انجام نشد.');
+  if (data.warning) { console.warn(data.warning); onWarning?.(data.warning); }
+  return data.url;
 }

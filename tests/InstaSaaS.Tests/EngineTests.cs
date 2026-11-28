@@ -95,7 +95,7 @@ public class EngineTests
     }
 
     [Fact]
-    public async Task Lowest_priority_number_wins_when_keywords_overlap()
+    public async Task All_matching_automations_run_in_priority_order()
     {
         using var db = new TestDb();
         var w = Seed.TenantWithPage(db);
@@ -105,7 +105,7 @@ public class EngineTests
         var (proc, _) = Make.Engine(db, ig, out _);
 
         await proc.ProcessAsync(Seed.Dm(w, "price"), default);
-        Assert.Equal("high", Assert.Single(ig.Calls.Where(c => c.Kind == "send")).Text);
+        Assert.Equal(new[] { "high", "low" }, ig.Calls.Where(c => c.Kind == "send").Select(c => c.Text).ToArray());
     }
 
     [Fact]
@@ -292,5 +292,172 @@ public class EngineTests
 
         await gate.ResolveAsync(new FollowResult(w.BoxAccountId, "u1", true), default);
         Assert.Empty(ig.Calls);
+    }
+
+    [Fact]
+    public async Task I_followed_button_rechecks_and_then_sends_the_gated_messages()
+    {
+        using var db = new TestDb();
+        var w = Seed.TenantWithPage(db);
+        Seed.AddAutomation(db, w, "price", responses: new[] { ("secret", true), ("after", false) });
+        var ig = new FakeIg();
+        var (proc, gate) = Make.Engine(db, ig, out _);
+        await proc.ProcessAsync(Seed.Dm(w, "price"), default);
+        await gate.ResolveAsync(new FollowResult(w.BoxAccountId, "u1", false), default);       // not following yet -> notice with button
+        var payload = Assert.Single(ig.Calls.Where(c => c.Kind == "text")).ButtonPayload;
+        Assert.StartsWith(FollowGateService.RetryPayloadPrefix, payload);
+        ig.Calls.Clear();
+
+        await gate.RetryAsync(new PostbackEvent("pb1", w.BoxAccountId, "u1", payload!), default);
+        await gate.RetryAsync(new PostbackEvent("pb1", w.BoxAccountId, "u1", payload!), default);   // duplicate click
+        Assert.Equal(new[] { "follow_status" }, ig.Calls.Select(c => c.Kind));
+
+        await gate.ResolveAsync(new FollowResult(w.BoxAccountId, "u1", true), default);
+        Assert.Equal(new[] { "follow_status", "secret", "after" }, ig.Calls.Select(c => c.Kind == "follow_status" ? c.Kind : c.Text));
+    }
+
+    [Fact]
+    public async Task Retry_postback_from_another_user_or_with_bad_payload_is_ignored()
+    {
+        using var db = new TestDb();
+        var w = Seed.TenantWithPage(db);
+        Seed.AddAutomation(db, w, "price", responses: new[] { ("secret", true) });
+        var ig = new FakeIg();
+        var (proc, gate) = Make.Engine(db, ig, out _);
+        await proc.ProcessAsync(Seed.Dm(w, "price"), default);
+        await gate.ResolveAsync(new FollowResult(w.BoxAccountId, "u1", false), default);
+        var payload = ig.Calls.Single(c => c.Kind == "text").ButtonPayload!;
+        ig.Calls.Clear();
+
+        await gate.RetryAsync(new PostbackEvent("p", w.BoxAccountId, "someone-else", payload), default);
+        await gate.RetryAsync(new PostbackEvent("p", w.BoxAccountId, "u1", "other_button"), default);
+        await gate.RetryAsync(new PostbackEvent("p", w.BoxAccountId, "u1", FollowGateService.RetryPayloadPrefix + "not-a-guid"), default);
+        Assert.Empty(ig.Calls);
+    }
+
+    // ---------- scopes, public replies, automation-level follow-gate ----------
+
+    private static void Tweak(TestDb db, Guid id, Action<Automation> f)
+    {
+        using var c = db.New();
+        var a = c.Automations.IgnoreQueryFilters().First(x => x.Id == id);
+        f(a); c.SaveChanges();
+    }
+
+    [Fact]
+    public async Task Match_all_automation_answers_any_message()
+    {
+        using var db = new TestDb();
+        var w = Seed.TenantWithPage(db);
+        var a = Seed.AddAutomation(db, w, "ignored");
+        Tweak(db, a.Id, x => { x.MatchAll = true; x.Keywords = ""; });
+        var ig = new FakeIg();
+        var (proc, _) = Make.Engine(db, ig, out _);
+
+        await proc.ProcessAsync(Seed.Dm(w, "anything at all"), default);
+        Assert.Single(ig.Calls.Where(c => c.Kind == "send"));
+    }
+
+    [Fact]
+    public async Task Story_reply_only_automation_ignores_normal_dms()
+    {
+        using var db = new TestDb();
+        var w = Seed.TenantWithPage(db);
+        var a = Seed.AddAutomation(db, w, "price");
+        Tweak(db, a.Id, x => x.DmScope = DmScope.StoryReplyOnly);
+        var ig = new FakeIg();
+        var (proc, _) = Make.Engine(db, ig, out _);
+
+        await proc.ProcessAsync(Seed.Dm(w, "price"), default);
+        Assert.Empty(ig.Calls);
+        await proc.ProcessAsync(Seed.Dm(w, "price") with { IsStoryReply = true }, default);
+        Assert.Single(ig.Calls.Where(c => c.Kind == "send"));
+    }
+
+    [Fact]
+    public async Task Specific_posts_automation_only_reacts_to_its_posts()
+    {
+        using var db = new TestDb();
+        var w = Seed.TenantWithPage(db);
+        var a = Seed.AddAutomation(db, w, "info", trigger: TriggerType.Comment);
+        Tweak(db, a.Id, x => { x.CommentScope = CommentScope.SpecificPosts; x.PostIds = "other,media1"; });
+        var ig = new FakeIg();
+        var (proc, _) = Make.Engine(db, ig, out _);
+
+        await proc.ProcessAsync(Seed.Comment(w, "info") with { MediaId = "unrelated" }, default);
+        Assert.Empty(ig.Calls);
+        await proc.ProcessAsync(Seed.Comment(w, "info"), default);          // media1
+        Assert.Single(ig.Calls.Where(c => c.Kind == "send"));
+    }
+
+    [Fact]
+    public async Task Live_scope_matches_only_live_comments_and_all_posts_skips_them()
+    {
+        using var db = new TestDb();
+        var w = Seed.TenantWithPage(db);
+        var live = Seed.AddAutomation(db, w, "info", trigger: TriggerType.Comment, priority: 1);
+        Tweak(db, live.Id, x => x.CommentScope = CommentScope.Live);
+        var ig = new FakeIg();
+        var (proc, _) = Make.Engine(db, ig, out _);
+
+        await proc.ProcessAsync(Seed.Comment(w, "info"), default);                                           // normal post: live automation must not fire
+        Assert.Empty(ig.Calls);
+        await proc.ProcessAsync(Seed.Comment(w, "info") with { MediaProductType = "LIVE" }, default);
+        Assert.Single(ig.Calls.Where(c => c.Kind == "send"));
+    }
+
+    [Fact]
+    public async Task Comment_channel_both_replies_publicly_and_in_dm()
+    {
+        using var db = new TestDb();
+        var w = Seed.TenantWithPage(db);
+        var a = Seed.AddAutomation(db, w, "info", trigger: TriggerType.Comment);
+        Tweak(db, a.Id, x => { x.ReplyChannel = ReplyChannel.Comment | ReplyChannel.Dm; x.PublicReplyText = "check your DM"; });
+        var ig = new FakeIg();
+        var (proc, _) = Make.Engine(db, ig, out _);
+
+        await proc.ProcessAsync(Seed.Comment(w, "info"), default);
+        Assert.Equal(new[] { "reply_comment", "send" }, ig.Calls.Select(c => c.Kind));
+        Assert.Equal("check your DM", ig.Calls[0].Text);
+    }
+
+    [Fact]
+    public async Task Comment_channel_public_only_sends_no_dm()
+    {
+        using var db = new TestDb();
+        var w = Seed.TenantWithPage(db);
+        var a = Seed.AddAutomation(db, w, "info", trigger: TriggerType.Comment);
+        Tweak(db, a.Id, x => { x.ReplyChannel = ReplyChannel.Comment; x.PublicReplyText = "thanks!"; });
+        var ig = new FakeIg();
+        var (proc, _) = Make.Engine(db, ig, out var ctx);
+
+        await proc.ProcessAsync(Seed.Comment(w, "info"), default);
+        Assert.Equal(new[] { "reply_comment" }, ig.Calls.Select(c => c.Kind));
+        Assert.Contains(ctx.Logs, l => l.Status == "ok" && l.EventType == "Comment");
+    }
+
+    [Fact]
+    public async Task Automation_level_follow_gate_checks_before_any_message_and_uses_custom_texts()
+    {
+        using var db = new TestDb();
+        var w = Seed.TenantWithPage(db);
+        var a = Seed.AddAutomation(db, w, "price", responses: new[] { ("one", false), ("two", false) });
+        Tweak(db, a.Id, x => { x.RequireFollow = true; x.FollowNoticeText = "follow us first"; x.FollowButtonText = "done"; });
+        var ig = new FakeIg();
+        var (proc, gate) = Make.Engine(db, ig, out var ctx);
+
+        await proc.ProcessAsync(Seed.Dm(w, "price"), default);
+        Assert.Equal(new[] { "follow_status" }, ig.Calls.Select(c => c.Kind));          // nothing sent before the check
+
+        await gate.ResolveAsync(new FollowResult(w.BoxAccountId, "u1", false), default);
+        Assert.Equal("follow us first", ig.Calls.Single(c => c.Kind == "text").Text);
+        var payload = ig.Calls.Single(c => c.Kind == "text").ButtonPayload!;
+        ig.Calls.Clear();
+
+        await gate.RetryAsync(new PostbackEvent("pb", w.BoxAccountId, "u1", payload), default);
+        await gate.ResolveAsync(new FollowResult(w.BoxAccountId, "u1", true), default);
+        Assert.Equal(new[] { "follow_status", "one", "two" }, ig.Calls.Select(c => c.Kind == "follow_status" ? c.Kind : c.Text));
+        using var check = db.New();
+        Assert.True(check.FollowChecks.Single().Converted);                              // counted as a follower won
     }
 }

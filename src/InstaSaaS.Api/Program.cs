@@ -51,6 +51,8 @@ builder.Services.AddSingleton<JwtService>();
 builder.Services.AddScoped<IInstagramGateway, BoxApiGateway>();
 builder.Services.AddScoped<AutomationProcessor>();
 builder.Services.AddScoped<FollowGateService>();
+builder.Services.AddScoped<ActionResultService>();
+builder.Services.Configure<UploadOptions>(cfg.GetSection("Uploads"));
 builder.Services.AddScoped<BillingService>();
 
 builder.Services.AddSingleton<EventQueue>();
@@ -141,6 +143,17 @@ if (cfg.GetValue<bool>("Proxy:TrustForwardedHeaders")) app.UseForwardedHeaders()
 app.UseMiddleware<ErrorMiddleware>();
 if (app.Environment.IsDevelopment()) { app.UseSwagger(); app.UseSwaggerUI(); }   // /swagger (dev only)
 app.UseCors();
+{   // user uploads (images / audio / video) are served from here; BoxAPI/Instagram fetch them by this public URL
+    var dir = UploadOptions.ResolveDirectory(cfg["Uploads:Directory"], app.Environment.ContentRootPath);
+    Directory.CreateDirectory(dir);
+    app.UseStaticFiles(new StaticFileOptions
+    {
+        FileProvider = new Microsoft.Extensions.FileProviders.PhysicalFileProvider(dir),
+        RequestPath = "/media",
+        ServeUnknownFileTypes = false,
+        OnPrepareResponse = c => { c.Context.Response.Headers["X-Content-Type-Options"] = "nosniff"; c.Context.Response.Headers["Cache-Control"] = "public, max-age=86400"; }
+    });
+}
 app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();

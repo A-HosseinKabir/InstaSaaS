@@ -103,7 +103,22 @@ public static class BoxApiWebhookParser
                 var text = Str(data, "text");
                 if (commentId is null || from is null || text is null) { unparsed = true; return null; }
                 return new IncomingEvent(eventId, boxAccount, TriggerType.Comment, from,
-                    Nested(data, "from", "username") ?? "", text, Nested(data, "media", "id"), commentId);
+                    Nested(data, "from", "username") ?? "", text, Nested(data, "media", "id"), commentId,
+                    Nested(data, "media", "media_product_type"));
+            }
+            case "action.list_posts":
+            case "action.get_profile":
+            {
+                var ok = data.ValueKind == JsonValueKind.Object && data.TryGetProperty("success", out var sx) && sx.ValueKind == JsonValueKind.True;
+                string? Raw(string n) => data.ValueKind == JsonValueKind.Object && data.TryGetProperty(n, out var v) && v.ValueKind != JsonValueKind.Null ? v.GetRawText() : null;
+                return new ActionResultEvent(eventId, boxAccount, evName["action.".Length..], ok, Raw("result"), Raw("error"));
+            }
+            case "messaging_postbacks":   // real shape: data = {sender:{id}, recipient:{id}, postback:{title,payload,mid}}
+            {
+                var sender = Nested(data, "sender", "id");
+                var payload = Nested(data, "postback", "payload");
+                if (sender is null || payload is null) { unparsed = true; return null; }
+                return new PostbackEvent(eventId, boxAccount, sender, payload);
             }
             case "action.follow_status":
             case "action_follow_status":
@@ -127,7 +142,7 @@ public static class BoxApiWebhookParser
                 if (customer is null || following is null) { unparsed = true; return null; }
                 return new FollowResult(boxAccount, customer, following.Value);
             }
-            default: return null;   // messaging_postbacks, mentions, action.send_message ... ignored for now
+            default: return null;   // messaging_seen, mentions, action.send_message / private_reply ... ignored for now
         }
     }
 

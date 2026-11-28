@@ -32,21 +32,23 @@ public sealed class TestDb : IDisposable
 
 public class FakeIg : IInstagramGateway
 {
-    public record Call(string Kind, string Target, string Text, bool IsFirst);
+    public record Call(string Kind, string Target, string Text, bool IsFirst, string? ButtonPayload = null);
     public List<Call> Calls { get; } = new();
     public bool Fail { get; set; }
 
-    private void Rec(string kind, string target, string text, bool first)
+    private void Rec(string kind, string target, string text, bool first, string? buttonPayload = null)
     {
         if (Fail) throw new InvalidOperationException("boxapi down");
-        Calls.Add(new Call(kind, target, text, first));
+        Calls.Add(new Call(kind, target, text, first, buttonPayload));
     }
     public Task RequestFollowStatusAsync(InstagramAccount a, string customerId, CancellationToken ct)
     { Rec("follow_status", customerId, "", false); return Task.CompletedTask; }
     public Task SendAsync(InstagramAccount a, IncomingEvent src, Response r, bool isFirst, CancellationToken ct)
     { Rec("send", src.SenderIgId, r.Content, isFirst); return Task.CompletedTask; }
-    public Task SendTextAsync(InstagramAccount a, IncomingEvent src, string text, bool isFirst, CancellationToken ct)
-    { Rec("text", src.SenderIgId, text, isFirst); return Task.CompletedTask; }
+    public Task SendTextAsync(InstagramAccount a, IncomingEvent src, string text, bool isFirst, CancellationToken ct, IEnumerable<InstaSaaS.Infrastructure.BoxApi.BoxButton>? buttons = null)
+    { Rec("text", src.SenderIgId, text, isFirst, buttons?.FirstOrDefault()?.Payload); return Task.CompletedTask; }
+    public Task ReplyToCommentAsync(InstagramAccount a, string commentId, string text, CancellationToken ct)
+    { Rec("reply_comment", commentId, text, false); return Task.CompletedTask; }
     public Task SendDirectTextAsync(InstagramAccount a, string recipientId, string text, CancellationToken ct)
     { Rec("direct", recipientId, text, false); return Task.CompletedTask; }
 }

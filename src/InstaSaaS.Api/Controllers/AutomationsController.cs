@@ -12,15 +12,27 @@ namespace InstaSaaS.Api;
 
 public record ResponseDto(MessageType MessageType, string Content, bool RequireFollow);
 
+// The trailing parameters have defaults so older clients/tests that omit them keep working.
 public record AutomationDto(
     Guid AccountId, TriggerType TriggerType, string Keywords, MatchType MatchType,
-    int Priority, int? FollowUpAfterHours, string? FollowUpText, bool IsActive, List<ResponseDto> Responses);
+    int Priority, int? FollowUpAfterHours, string? FollowUpText, bool IsActive, List<ResponseDto> Responses,
+    DmScope DmScope = DmScope.AllMessages, CommentScope CommentScope = CommentScope.AllPosts, List<string>? PostIds = null,
+    bool MatchAll = false, ReplyChannel ReplyChannel = ReplyChannel.Dm, string? PublicReplyText = null,
+    bool RequireFollow = false, string? FollowNoticeText = null, string? FollowButtonText = null);
 
 public record AutomationView(
     Guid Id, Guid AccountId, TriggerType TriggerType, string Keywords, MatchType MatchType,
-    int Priority, int? FollowUpAfterHours, string? FollowUpText, bool IsActive, List<ResponseDto> Responses);
+    int Priority, int? FollowUpAfterHours, string? FollowUpText, bool IsActive, List<ResponseDto> Responses,
+    DmScope DmScope, CommentScope CommentScope, List<string> PostIds, bool MatchAll, ReplyChannel ReplyChannel,
+    string? PublicReplyText, bool RequireFollow, string? FollowNoticeText, string? FollowButtonText);
 
 public record SetActiveDto(bool IsActive);
+
+// One keyword that is already used by another active automation of the same page/trigger/scope.
+// Full settings of the old automation, so the user can see exactly what they would be replacing.
+public record ConflictSettings(DmScope DmScope, CommentScope CommentScope, int PostCount, ReplyChannel ReplyChannel,
+    string? PublicReplyText, bool RequireFollow, string? FollowNoticeText, string? FollowButtonText);
+public record KeywordConflict(Guid AutomationId, string Keyword, string AllKeywords, bool MatchAll, List<ResponseDto> Responses, ConflictSettings Settings);
 
 public static class FollowUpRules
 {
@@ -32,20 +44,42 @@ public static class AutomationValidator
 {
     // Limits follow Instagram/Meta messaging limits as I know them; adjust if BoxAPI/Meta reject your content.
     public const int MaxKeywords = 20, MaxKeywordLen = 100, MaxResponses = 10;
-    public const int MaxTextLen = 1000, MaxButtons = 3, MaxButtonTitle = 20;
+    public const int MaxTextLen = 1000, MaxButtons = 3, MaxButtonTitle = 20, MaxPosts = 50, MaxPublicReplyLen = 1000, MaxShowcaseCards = 10;
     private static readonly JsonSerializerOptions J = new() { PropertyNameCaseInsensitive = true };
 
     public static List<string> Validate(AutomationDto d)
     {
         var e = new List<string>();
         var kws = KeywordMatcher.SplitKeywords(d.Keywords ?? "").Distinct().ToList();
-        if (kws.Count == 0) e.Add("حداقل یک کلمه کلیدی لازم است");
+        if (kws.Count == 0 && !d.MatchAll) e.Add("حداقل یک کلمه کلیدی لازم است");
         if (kws.Count > MaxKeywords) e.Add($"حداکثر {MaxKeywords} کلمه کلیدی مجاز است");
         if (kws.Any(k => k.Length > MaxKeywordLen)) e.Add($"هر کلمه کلیدی حداکثر {MaxKeywordLen} کاراکتر باشد");
         if (!Enum.IsDefined(d.TriggerType)) e.Add("نوع تریگر نامعتبر است");
         if (!Enum.IsDefined(d.MatchType)) e.Add("نوع تطبیق نامعتبر است");
         if (!FollowUpRules.IsValid(d.FollowUpAfterHours)) e.Add($"زمان پیگیری باید بین ۱ تا {FollowUpRules.MaxHours} ساعت باشد");
         if (d.FollowUpText?.Length > MaxTextLen) e.Add("متن پیگیری بیش از حد طولانی است");
+        if (!Enum.IsDefined(d.DmScope)) e.Add("محدوده‌ی دایرکت نامعتبر است");
+        if (!Enum.IsDefined(d.CommentScope)) e.Add("محدوده‌ی کامنت نامعتبر است");
+        if (d.TriggerType == TriggerType.Comment && d.CommentScope == CommentScope.SpecificPosts)
+        {
+            var ids = (d.PostIds ?? new()).Where(x => !string.IsNullOrWhiteSpace(x)).Distinct().ToList();
+            if (ids.Count == 0) e.Add("حداقل یک پست انتخاب کنید");
+            if (ids.Count > MaxPosts) e.Add($"حداکثر {MaxPosts} پست قابل انتخاب است");
+        }
+        if (d.FollowNoticeText?.Length > MaxTextLen) e.Add("متن پیام فالو بیش از حد طولانی است");
+        if (d.FollowButtonText?.Length > MaxButtonTitle) e.Add($"متن دکمه‌ی فالو حداکثر {MaxButtonTitle} کاراکتر");
+
+        var wantPublic = false; var wantDm = true;
+        if (d.TriggerType == TriggerType.Comment)
+        {
+            if (d.ReplyChannel == 0 || (d.ReplyChannel & ~(ReplyChannel.Comment | ReplyChannel.Dm)) != 0)
+            { e.Add("محل پاسخ باید کامنت، دایرکت یا هر دو باشد"); return e; }
+            wantPublic = d.ReplyChannel.HasFlag(ReplyChannel.Comment);
+            wantDm = d.ReplyChannel.HasFlag(ReplyChannel.Dm);
+            if (wantPublic && string.IsNullOrWhiteSpace(d.PublicReplyText)) e.Add("متن پاسخ زیر کامنت را وارد کنید");
+            if (d.PublicReplyText?.Length > MaxPublicReplyLen) e.Add($"پاسخ زیر کامنت حداکثر {MaxPublicReplyLen} کاراکتر");
+        }
+        if (!wantDm) return e;                       // comment-only automation: no DM messages needed
 
         if (d.Responses is null || d.Responses.Count == 0) { e.Add("حداقل یک پاسخ لازم است"); return e; }
         if (d.Responses.Count > MaxResponses) e.Add($"حداکثر {MaxResponses} پاسخ مجاز است");
@@ -64,13 +98,47 @@ public static class AutomationValidator
                     if (!Uri.TryCreate(r.Content.Trim(), UriKind.Absolute, out var u) || u.Scheme != Uri.UriSchemeHttps)
                         e.Add(p + "آدرس تصویر باید https باشد");
                     break;
+                case MessageType.Audio:
+                case MessageType.Video:
+                    if (!Uri.TryCreate(r.Content.Trim(), UriKind.Absolute, out var mu) || mu.Scheme != Uri.UriSchemeHttps)
+                        e.Add(p + "آدرس فایل باید https باشد (فایل را آپلود کنید)");
+                    break;
                 case MessageType.Button:
                     ValidateButtons(r.Content, p, e);
+                    break;
+                case MessageType.Showcase:
+                    ValidateShowcase(r.Content, p, e);
                     break;
                 default: e.Add(p + "نوع پیام نامعتبر است"); break;
             }
         }
         return e;
+    }
+
+    private static void ValidateShowcase(string json, string p, List<string> e)
+    {
+        ShowcaseContent? sc;
+        try { sc = JsonSerializer.Deserialize<ShowcaseContent>(json, J); }
+        catch (JsonException) { e.Add(p + "JSON ویترین نامعتبر است"); return; }
+        if (sc?.Elements is null || sc.Elements.Count == 0 || sc.Elements.Count > MaxShowcaseCards)
+        { e.Add(p + $"ویترین باید بین ۱ تا {MaxShowcaseCards} کارت داشته باشد"); return; }
+        for (var i = 0; i < sc.Elements.Count; i++)
+        {
+            var c = sc.Elements[i]; var q = p + $"کارت {i + 1}: ";
+            if (string.IsNullOrWhiteSpace(c.Title)) e.Add(q + "عنوان لازم است");
+            if (!Uri.TryCreate(c.ImageUrl, UriKind.Absolute, out var iu) || iu.Scheme != Uri.UriSchemeHttps) e.Add(q + "تصویر کارت لازم است (آپلود کنید)");
+            if (c.Buttons is { Count: > 0 })
+            {
+                if (c.Buttons.Count > MaxButtons) e.Add(q + $"حداکثر {MaxButtons} دکمه");
+                foreach (var b in c.Buttons)
+                {
+                    if (string.IsNullOrWhiteSpace(b.Title) || b.Title.Length > MaxButtonTitle) e.Add(q + $"عنوان دکمه حداکثر {MaxButtonTitle} کاراکتر");
+                    if (b.Type == "web_url" ? !(Uri.TryCreate(b.Url, UriKind.Absolute, out var bu) && bu.Scheme == Uri.UriSchemeHttps)
+                        : true)
+                        e.Add(q + "دکمهٔ ویترین فقط می‌تواند لینک https باشد");
+                }
+            }
+        }
     }
 
     private static void ValidateButtons(string json, string p, List<string> e)
@@ -91,7 +159,9 @@ public static class AutomationValidator
             }
             else if (b.Type == "postback")
             {
-                if (string.IsNullOrWhiteSpace(b.Payload)) e.Add(p + "دکمه postback به payload نیاز دارد");
+                if (b.Payload is null || !b.Payload.StartsWith(ButtonPayloads.Say, StringComparison.Ordinal)
+                    || string.IsNullOrWhiteSpace(b.Payload[ButtonPayloads.Say.Length..]) || b.Payload.Length - ButtonPayloads.Say.Length > ButtonPayloads.MaxSayText)
+                    e.Add(p + $"متن دکمه باید بین ۱ تا {ButtonPayloads.MaxSayText} حرف باشد");
             }
             else e.Add(p + "نوع دکمه فقط web_url یا postback");
         }
@@ -131,6 +201,8 @@ public class AutomationsController : ControllerBase
     {
         var errors = AutomationValidator.Validate(dto);
         if (errors.Count > 0) return BadRequest(new { errors });
+        var mediaErrors = await MediaErrorsAsync(dto, ct);
+        if (mediaErrors.Count > 0) return BadRequest(new { errors = mediaErrors });
 
         var account = await _db.InstagramAccounts.FirstOrDefaultAsync(a => a.Id == dto.AccountId, ct);
         if (account is null) return NotFound(new { error = "پیج پیدا نشد" });
@@ -141,6 +213,8 @@ public class AutomationsController : ControllerBase
             return StatusCode(402, new { error = "سقف تعداد اتوماسیون‌های پلن شما پر شده است" });
 
         var kws = KeywordMatcher.SplitKeywords(dto.Keywords).Distinct().ToList();
+        var conflicts = await ConflictsAsync(dto, kws, Guid.Empty, ct);
+        if (conflicts.Count > 0) return Conflict(new { error = "کلمه‌ی کلیدی تکراری", conflicts });
         var a = new Automation { AccountId = dto.AccountId };
         Apply(a, dto, kws);
         _db.Automations.Add(a);
@@ -155,12 +229,16 @@ public class AutomationsController : ControllerBase
     {
         var errors = AutomationValidator.Validate(dto);
         if (errors.Count > 0) return BadRequest(new { errors });
+        var mediaErrors = await MediaErrorsAsync(dto, ct);
+        if (mediaErrors.Count > 0) return BadRequest(new { errors = mediaErrors });
 
         var a = await _db.Automations.Include(x => x.Responses).FirstOrDefaultAsync(x => x.Id == id, ct);
         if (a is null) return NotFound();
         if (a.AccountId != dto.AccountId) return BadRequest(new { error = "پیج یک اتوماسیون قابل تغییر نیست" });
 
         var kws = KeywordMatcher.SplitKeywords(dto.Keywords).Distinct().ToList();
+        var conflicts = await ConflictsAsync(dto, kws, id, ct);
+        if (conflicts.Count > 0) return Conflict(new { error = "کلمه‌ی کلیدی تکراری", conflicts });
         _db.Responses.RemoveRange(a.Responses);
         a.Responses.Clear();
         Apply(a, dto, kws);
@@ -170,6 +248,14 @@ public class AutomationsController : ControllerBase
         await _db.SaveChangesAsync(ct);
 
         return Ok(new { automation = ToView(a), warnings = await WarningsAsync(dto, kws, a.Id, ct) });
+    }
+
+    // Live check for the wizard: is any keyword already used by another active automation? (409 body of Create/Update has the same shape)
+    [Authorize(Policy = "AdminOrAbove"), HttpPost("conflicts")]
+    public async Task<IActionResult> CheckConflicts(AutomationDto dto, [FromQuery] Guid? id, CancellationToken ct)
+    {
+        var kws = KeywordMatcher.SplitKeywords(dto.Keywords ?? "").Distinct().ToList();
+        return Ok(new { conflicts = await ConflictsAsync(dto, kws, id ?? Guid.Empty, ct), overlaps = await OverlapsAsync(dto, kws, id ?? Guid.Empty, ct) });
     }
 
     [Authorize(Policy = "AdminOrAbove"), HttpPatch("{id:guid}/active")]
@@ -201,24 +287,100 @@ public class AutomationsController : ControllerBase
         a.FollowUpAfterHours = dto.FollowUpAfterHours;
         a.FollowUpText = string.IsNullOrWhiteSpace(dto.FollowUpText) ? null : dto.FollowUpText.Trim();
         a.IsActive = dto.IsActive;
+        a.DmScope = dto.DmScope;
+        a.CommentScope = dto.CommentScope;
+        a.PostIds = string.Join(",", (dto.PostIds ?? new()).Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x.Trim()).Distinct());
+        a.MatchAll = dto.MatchAll;
+        a.ReplyChannel = dto.TriggerType == TriggerType.Comment ? dto.ReplyChannel : ReplyChannel.Dm;
+        a.PublicReplyText = string.IsNullOrWhiteSpace(dto.PublicReplyText) ? null : dto.PublicReplyText.Trim();
+        a.RequireFollow = dto.RequireFollow;
+        a.FollowNoticeText = string.IsNullOrWhiteSpace(dto.FollowNoticeText) ? null : dto.FollowNoticeText.Trim();
+        a.FollowButtonText = string.IsNullOrWhiteSpace(dto.FollowButtonText) ? null : dto.FollowButtonText.Trim();
         var i = 0;
-        foreach (var r in dto.Responses)
+        foreach (var r in dto.Responses ?? new())
             a.Responses.Add(new Response { MessageType = r.MessageType, Content = r.Content.Trim(), RequireFollow = r.RequireFollow, SortOrder = i++ });
     }
 
     private static AutomationView ToView(Automation a) => new(
         a.Id, a.AccountId, a.TriggerType, a.Keywords, a.MatchType, a.Priority, a.FollowUpAfterHours, a.FollowUpText, a.IsActive,
-        a.Responses.OrderBy(r => r.SortOrder).Select(r => new ResponseDto(r.MessageType, r.Content, r.RequireFollow)).ToList());
+        a.Responses.OrderBy(r => r.SortOrder).Select(r => new ResponseDto(r.MessageType, r.Content, r.RequireFollow)).ToList(),
+        a.DmScope, a.CommentScope, AutomationScope.SplitIds(a.PostIds).ToList(), a.MatchAll, a.ReplyChannel,
+        a.PublicReplyText, a.RequireFollow, a.FollowNoticeText, a.FollowButtonText);
 
     // Overlapping keywords are legal but ambiguous: lowest Priority wins. Warn instead of blocking.
+    // Images / audio / video must be files uploaded through /api/uploads by THIS tenant (external links are not accepted).
+    private async Task<List<string>> MediaErrorsAsync(AutomationDto dto, CancellationToken ct)
+    {
+        var errs = new List<string>();
+        var wanted = new List<(string Url, string Kind)>();
+        var jo = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+        foreach (var r in dto.Responses ?? new())
+            switch (r.MessageType)
+            {
+                case MessageType.Image: wanted.Add((r.Content.Trim(), "image")); break;
+                case MessageType.Audio: wanted.Add((r.Content.Trim(), "audio")); break;
+                case MessageType.Video: wanted.Add((r.Content.Trim(), "video")); break;
+                case MessageType.Showcase:
+                    var sc = JsonSerializer.Deserialize<ShowcaseContent>(r.Content, jo);
+                    foreach (var c in sc?.Elements ?? new()) wanted.Add((c.ImageUrl, "image"));
+                    break;
+            }
+        foreach (var (url, kind) in wanted.Distinct())
+        {
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var u) || !u.AbsolutePath.StartsWith("/media/", StringComparison.Ordinal))
+            { errs.Add("فقط فایل‌های آپلودشده مجاز هستند (لینک خارجی قبول نمی‌شود)"); continue; }
+            var name = u.AbsolutePath["/media/".Length..];
+            if (!await _db.MediaFiles.AnyAsync(m => m.StoredName == name && m.TenantId == Tid && m.Kind == kind, ct))
+                errs.Add("یکی از فایل‌ها پیدا نشد؛ دوباره آپلود کنید");
+        }
+        return errs.Distinct().ToList();
+    }
+
+    private static bool ScopesOverlap(AutomationDto d, Automation o)
+    {
+        if (d.TriggerType == TriggerType.Dm) return true;      // story replies are messages too
+        var dIds = (d.PostIds ?? new()).Select(x => x.Trim()).ToHashSet();
+        return (d.CommentScope, o.CommentScope) switch
+        {
+            (CommentScope.Live, CommentScope.Live) => true,
+            (CommentScope.Live, _) or (_, CommentScope.Live) => false,
+            (CommentScope.SpecificPosts, CommentScope.SpecificPosts) => AutomationScope.SplitIds(o.PostIds).Any(dIds.Contains),
+            _ => true                                           // all-posts overlaps with everything non-live
+        };
+    }
+
+    // Hard conflicts: another active automation (same page/trigger/overlapping scope) already uses one of the same keywords.
+    // "Any message" automations never block saving; they are reported by OverlapsAsync as information.
+    private Task<List<KeywordConflict>> ConflictsAsync(AutomationDto dto, List<string> kws, Guid selfId, CancellationToken ct) =>
+        FindAsync(dto, kws, selfId, matchAllSide: false, ct);
+
+    // Soft overlaps: either side is "any message", so one customer message can trigger both automations.
+    private Task<List<KeywordConflict>> OverlapsAsync(AutomationDto dto, List<string> kws, Guid selfId, CancellationToken ct) =>
+        FindAsync(dto, kws, selfId, matchAllSide: true, ct);
+
+    private async Task<List<KeywordConflict>> FindAsync(AutomationDto dto, List<string> kws, Guid selfId, bool matchAllSide, CancellationToken ct)
+    {
+        var res = new List<KeywordConflict>();
+        var others = await _db.Automations.AsNoTracking().Include(a => a.Responses)
+            .Where(a => a.AccountId == dto.AccountId && a.TriggerType == dto.TriggerType && a.IsActive && a.Id != selfId).ToListAsync(ct);
+        foreach (var o in others)
+        {
+            if (!ScopesOverlap(dto, o)) continue;
+            var anySide = dto.MatchAll || o.MatchAll;
+            if (anySide != matchAllSide) continue;
+            var shared = anySide ? new List<string> { "*" } : KeywordMatcher.SplitKeywords(o.Keywords).Intersect(kws).ToList();
+            if (shared.Count == 0) continue;
+            var view = o.Responses.OrderBy(r => r.SortOrder).Select(r => new ResponseDto(r.MessageType, r.Content, r.RequireFollow)).ToList();
+            var settings = new ConflictSettings(o.DmScope, o.CommentScope, (o.PostIds ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries).Length,
+                o.ReplyChannel, o.PublicReplyText, o.RequireFollow, o.FollowNoticeText, o.FollowButtonText);
+            foreach (var k in shared) res.Add(new KeywordConflict(o.Id, k, o.Keywords, o.MatchAll, view, settings));
+        }
+        return res;
+    }
+
     private async Task<List<string>> WarningsAsync(AutomationDto dto, List<string> kws, Guid selfId, CancellationToken ct)
     {
         var w = new List<string>();
-        var others = await _db.Automations.AsNoTracking()
-            .Where(a => a.AccountId == dto.AccountId && a.TriggerType == dto.TriggerType && a.IsActive && a.Id != selfId)
-            .Select(a => a.Keywords).ToListAsync(ct);
-        var overlap = others.SelectMany(KeywordMatcher.SplitKeywords).Intersect(kws).ToList();
-        if (overlap.Count > 0) w.Add("این کلمات با اتوماسیون دیگری هم‌پوشانی دارند (اولویت کمتر برنده است): " + string.Join("، ", overlap));
         if (dto.TriggerType == TriggerType.Comment && dto.FollowUpAfterHours is > 0)
             w.Add("پیگیری خودکار برای اتوماسیون‌های کامنتی ممکن است توسط اینستاگرام رد شود.");
         return w;
@@ -250,5 +412,25 @@ public class LogsController : ControllerBase
         var items = await q.OrderByDescending(l => l.Id).Skip((page - 1) * pageSize).Take(pageSize)
             .Select(l => new LogView(l.Id, l.AccountId, l.EventType, l.Status, l.ErrorMessage, l.CreatedAt)).ToListAsync(ct);
         return Ok(new { total, page, pageSize, items });
+    }
+}
+
+// Simple numbers for the reports tab: replies sent (by channel) and followers won through the follow-gate.
+[ApiController, Route("api/reports"), Authorize(Policy = "AnyMember")]
+public class ReportsController : ControllerBase
+{
+    private readonly AppDbContext _db;
+    public ReportsController(AppDbContext db) => _db = db;
+
+    [HttpGet]
+    public async Task<IActionResult> Get([FromQuery] Guid accountId, [FromQuery] int days = 30, CancellationToken ct = default)
+    {
+        var acc = await _db.InstagramAccounts.AsNoTracking().FirstOrDefaultAsync(a => a.Id == accountId, ct);   // tenant filter applies
+        if (acc is null) return NotFound();
+        var since = DateTime.UtcNow.AddDays(-Math.Clamp(days, 1, 365));
+        var dm = await _db.Logs.CountAsync(l => l.AccountId == accountId && l.Status == "ok" && l.EventType == "Dm" && l.CreatedAt >= since, ct);
+        var comment = await _db.Logs.CountAsync(l => l.AccountId == accountId && l.Status == "ok" && l.EventType == "Comment" && l.CreatedAt >= since, ct);
+        var gained = await _db.FollowChecks.CountAsync(c => c.AccountId == accountId && c.Converted && c.CreatedAt >= since, ct);
+        return Ok(new { days = Math.Clamp(days, 1, 365), dmReplies = dm, commentReplies = comment, followersGained = gained });
     }
 }

@@ -1,72 +1,49 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
 import { api } from '@/lib/api';
-import { faDateTime } from '@/lib/format';
-import { eventLabel, logStatus } from '@/lib/labels';
-import type { LogItem } from '@/lib/types';
-import { Empty, ErrorBox, PageHeader, Skeleton } from '@/components/ui';
+import { useAccount } from '@/lib/account';
+import { faNum } from '@/lib/format';
+import type { ReportData } from '@/lib/types';
+import AccountHeader from '@/components/AccountHeader';
+import { IconComment, IconDm, IconUsers } from '@/components/icons';
+import { Empty, ErrorBox, PageHeader, Skeleton, useLoad } from '@/components/ui';
 
-const FILTERS = [
-  { v: '', label: 'همه' },
-  { v: 'ok', label: 'موفق' },
-  { v: 'error', label: 'خطا' },
-  { v: 'follow_required', label: 'فالو نکرده' },
-];
+const RANGES = [{ d: 7, label: '۷ روز' }, { d: 30, label: '۳۰ روز' }, { d: 90, label: '۹۰ روز' }];
 
-export default function LogsPage() {
-  const [filter, setFilter] = useState('');
-  const [items, setItems] = useState<LogItem[]>([]);
-  const [page, setPage] = useState(1);
-  const [total, setTotal] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-
-  const load = useCallback(async (p: number, f: string, append: boolean) => {
-    setLoading(true); setError('');
-    try {
-      const r = await api<{ total: number; items: LogItem[] }>(`/api/logs?page=${p}&pageSize=30${f ? `&status=${f}` : ''}`);
-      setItems((old) => (append ? [...old, ...r.items] : r.items));
-      setTotal(r.total); setPage(p);
-    } catch (e) { setError((e as Error).message); }
-    finally { setLoading(false); }
-  }, []);
-
-  useEffect(() => { void load(1, filter, false); }, [filter, load]);
+export default function ReportsPage() {
+  const { selected, loading: accLoading } = useAccount();
+  const [days, setDays] = useState(30);
+  const accId = selected?.id;
+  const { data, loading, error, reload } = useLoad(
+    () => (accId ? api<ReportData>(`/api/reports?accountId=${accId}&days=${days}`) : Promise.resolve(null)), [accId, days]);
 
   return (
     <>
-      <PageHeader title="گزارش‌ها" sub="ببین هر پیام چه شد." />
-      <div className="chips" role="group" aria-label="فیلتر وضعیت">
-        {FILTERS.map((f) => (
-          <button key={f.v} className={`chip ${filter === f.v ? '' : 'chip-btn'}`} aria-pressed={filter === f.v} onClick={() => setFilter(f.v)}>{f.label}</button>
+      <AccountHeader />
+      <PageHeader title="گزارش‌ها" sub="خلاصهٔ کار ربات برای این پیج." />
+      <div className="chips" role="group" aria-label="بازهٔ زمانی">
+        {RANGES.map((r) => (
+          <button key={r.d} className={`chip ${days === r.d ? '' : 'chip-btn'}`} aria-pressed={days === r.d} onClick={() => setDays(r.d)}>{r.label} گذشته</button>
         ))}
       </div>
 
-      {error ? <ErrorBox text={error} onRetry={() => load(1, filter, false)} /> : loading && items.length === 0 ? <Skeleton h={68} n={5} /> :
-        items.length === 0 ? <Empty title="گزارشی نیست" text="وقتی اتوماسیون‌ها شروع به کار کنند، نتیجهٔ هر پاسخ اینجا ثبت می‌شود." /> : (
-          <>
-            <ul className="list">
-              {items.map((l) => {
-                const s = logStatus(l.status);
-                return (
-                  <li key={l.id} className="card">
-                    <div className="row" style={{ justifyContent: 'space-between' }}>
-                      <span className={`badge badge-${s.kind === 'info' ? 'brand' : s.kind}`}>{s.text}</span>
-                      <span className="muted small">{faDateTime(l.createdAt)}</span>
-                    </div>
-                    <p className="muted small" style={{ marginTop: 6 }}>نوع رویداد: {eventLabel(l.eventType)}</p>
-                    {l.errorMessage && <p className="small" style={{ marginTop: 4, overflowWrap: 'anywhere' }}>{l.errorMessage}</p>}
-                  </li>
-                );
-              })}
-            </ul>
-            {items.length < total && (
-              <button className="btn btn-ghost btn-block" disabled={loading} onClick={() => load(page + 1, filter, true)}>
-                {loading ? 'در حال بارگذاری…' : 'موارد بیشتر'}
-              </button>
-            )}
-          </>
+      {accLoading || loading ? <Skeleton h={110} n={3} /> : error ? <ErrorBox text={error} onRetry={reload} /> :
+        !selected || !data ? <Empty title="پیجی وصل نیست" text="بعد از وصل کردن پیج، گزارش‌ها اینجا نمایش داده می‌شوند." /> : (
+          <section className="stack">
+            <div className="card stat">
+              <span className="item-ico"><IconDm /></span>
+              <div><div className="stat-n num">{faNum(data.dmReplies)}</div><div className="muted">پاسخ دایرکت ارسال‌شده</div></div>
+            </div>
+            <div className="card stat">
+              <span className="item-ico mint"><IconComment /></span>
+              <div><div className="stat-n num">{faNum(data.commentReplies)}</div><div className="muted">پاسخ به کامنت ارسال‌شده</div></div>
+            </div>
+            <div className="card stat">
+              <span className="item-ico coral"><IconUsers /></span>
+              <div><div className="stat-n num">{faNum(data.followersGained)}</div><div className="muted">فالوور جذب‌شده با «فقط برای فالوورها»</div></div>
+            </div>
+          </section>
         )}
     </>
   );

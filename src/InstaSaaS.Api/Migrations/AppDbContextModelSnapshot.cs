@@ -31,6 +31,20 @@ namespace InstaSaaS.Api.Migrations
                     b.Property<Guid>("AccountId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<int>("CommentScope")
+                        .HasColumnType("int");
+
+                    b.Property<int>("DmScope")
+                        .HasColumnType("int");
+
+                    b.Property<string>("FollowButtonText")
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<string>("FollowNoticeText")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
                     b.Property<int?>("FollowUpAfterHours")
                         .HasColumnType("int");
 
@@ -46,11 +60,29 @@ namespace InstaSaaS.Api.Migrations
                         .HasMaxLength(2500)
                         .HasColumnType("nvarchar(2500)");
 
+                    b.Property<bool>("MatchAll")
+                        .HasColumnType("bit");
+
                     b.Property<int>("MatchType")
                         .HasColumnType("int");
 
+                    b.Property<string>("PostIds")
+                        .IsRequired()
+                        .HasMaxLength(2500)
+                        .HasColumnType("nvarchar(2500)");
+
                     b.Property<int>("Priority")
                         .HasColumnType("int");
+
+                    b.Property<string>("PublicReplyText")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<int>("ReplyChannel")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("RequireFollow")
+                        .HasColumnType("bit");
 
                     b.Property<int>("TriggerType")
                         .HasColumnType("int");
@@ -60,6 +92,40 @@ namespace InstaSaaS.Api.Migrations
                     b.HasIndex("AccountId", "TriggerType", "IsActive");
 
                     b.ToTable("Automations");
+                });
+
+            modelBuilder.Entity("InstaSaaS.Domain.BoxActionResult", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("AccountId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("ErrorJson")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<string>("ResultJson")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<bool>("Success")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AccountId", "Kind")
+                        .IsUnique();
+
+                    b.ToTable("ActionResults");
                 });
 
             modelBuilder.Entity("InstaSaaS.Domain.ConnectSession", b =>
@@ -101,6 +167,9 @@ namespace InstaSaaS.Api.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("nvarchar(100)");
 
+                    b.Property<bool>("Converted")
+                        .HasColumnType("bit");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime2");
 
@@ -131,6 +200,9 @@ namespace InstaSaaS.Api.Migrations
                         .HasMaxLength(2200)
                         .HasColumnType("nvarchar(2200)");
 
+                    b.Property<bool>("WasNotFollowing")
+                        .HasColumnType("bit");
+
                     b.HasKey("Id");
 
                     b.HasIndex("AccountId", "SenderIgId", "Done", "CreatedAt");
@@ -157,6 +229,10 @@ namespace InstaSaaS.Api.Migrations
 
                     b.Property<bool>("IsActive")
                         .HasColumnType("bit");
+
+                    b.Property<string>("ProfilePhotoUrl")
+                        .HasMaxLength(2000)
+                        .HasColumnType("nvarchar(2000)");
 
                     b.Property<Guid>("TenantId")
                         .HasColumnType("uniqueidentifier");
@@ -237,6 +313,46 @@ namespace InstaSaaS.Api.Migrations
                     b.HasIndex("AccountId", "CreatedAt");
 
                     b.ToTable("Logs");
+                });
+
+            modelBuilder.Entity("InstaSaaS.Domain.MediaFile", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("nvarchar(10)");
+
+                    b.Property<string>("OriginalName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<long>("SizeBytes")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("StoredName")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("StoredName")
+                        .IsUnique();
+
+                    b.HasIndex("TenantId");
+
+                    b.ToTable("MediaFiles");
                 });
 
             modelBuilder.Entity("InstaSaaS.Domain.OtpCode", b =>
@@ -510,6 +626,66 @@ namespace InstaSaaS.Api.Migrations
                     b.ToTable("TenantMembers");
                 });
 
+            modelBuilder.Entity("InstaSaaS.Domain.Ticket", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Subject")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TenantId", "UpdatedAt");
+
+                    b.ToTable("Tickets");
+                });
+
+            modelBuilder.Entity("InstaSaaS.Domain.TicketMessage", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Body")
+                        .IsRequired()
+                        .HasMaxLength(4000)
+                        .HasColumnType("nvarchar(4000)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<bool>("FromStaff")
+                        .HasColumnType("bit");
+
+                    b.Property<Guid>("TicketId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TicketId");
+
+                    b.ToTable("TicketMessages");
+                });
+
             modelBuilder.Entity("InstaSaaS.Domain.User", b =>
                 {
                     b.Property<Guid>("Id")
@@ -607,6 +783,15 @@ namespace InstaSaaS.Api.Migrations
                     b.Navigation("User");
                 });
 
+            modelBuilder.Entity("InstaSaaS.Domain.TicketMessage", b =>
+                {
+                    b.HasOne("InstaSaaS.Domain.Ticket", null)
+                        .WithMany("Messages")
+                        .HasForeignKey("TicketId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("InstaSaaS.Domain.Automation", b =>
                 {
                     b.Navigation("Responses");
@@ -627,6 +812,11 @@ namespace InstaSaaS.Api.Migrations
                     b.Navigation("Accounts");
 
                     b.Navigation("Members");
+                });
+
+            modelBuilder.Entity("InstaSaaS.Domain.Ticket", b =>
+                {
+                    b.Navigation("Messages");
                 });
 
             modelBuilder.Entity("InstaSaaS.Domain.User", b =>

@@ -40,7 +40,7 @@ export default function BillingPage() {
 
   return (
     <>
-      <PageHeader title="اشتراک و پرداخت" back="/dashboard/more" />
+      <PageHeader title="اشتراک و پرداخت" back="/dashboard/settings" />
       {banner && <Notice kind={banner.kind}>{banner.text}</Notice>}
 
       {loading ? <><Skeleton h={90} /><Skeleton h={220} n={2} /></> : error || !data ? <ErrorBox text={error ?? 'خطا'} onRetry={reload} /> : (

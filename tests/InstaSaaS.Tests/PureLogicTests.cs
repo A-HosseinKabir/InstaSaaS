@@ -139,6 +139,64 @@ public class WebhookTests
     }
 
     [Fact]
+    public void Real_postback_envelope_is_parsed()
+    {
+        var raw = W("""{"event_type":"messaging_postbacks","account_id":"ACC","data":{"sender":{"id":"42"},"recipient":{"id":"p"},"timestamp":1,"postback":{"title":"فالو کردم","payload":"follow_retry:abc","mid":"m"}}}""");
+        var pb = Assert.IsType<PostbackEvent>(BoxApiWebhookParser.Parse(raw, "", out _));
+        Assert.Equal("42", pb.SenderIgId); Assert.Equal("follow_retry:abc", pb.Payload);
+    }
+
+    [Fact]
+    public void Action_results_are_parsed_for_list_posts_and_get_profile()
+    {
+        var raw = W("""{"event_type":"action.list_posts","account_id":"ACC","data":{"request":{},"success":true,"result":{"data":[{"id":"1"}]},"error":null}}""");
+        var ar = Assert.IsType<ActionResultEvent>(BoxApiWebhookParser.Parse(raw, "", out _));
+        Assert.Equal("list_posts", ar.Kind); Assert.True(ar.Success); Assert.Contains("\"data\"", ar.ResultJson);
+        var p = W("""{"event_type":"action.get_profile","account_id":"ACC","data":{"success":false,"result":null,"error":{"m":"x"}}}""");
+        var pr = Assert.IsType<ActionResultEvent>(BoxApiWebhookParser.Parse(p, "", out _));
+        Assert.Equal("get_profile", pr.Kind); Assert.False(pr.Success); Assert.Null(pr.ResultJson);
+    }
+
+    [Fact]
+    public void Posts_parser_accepts_array_or_wrapped_data_and_prefers_thumbnails()
+    {
+        var wrapped = PostsParser.Parse("""{"data":[{"id":"1","media_type":"VIDEO","media_url":"v.mp4","thumbnail_url":"t.jpg","permalink":"p","caption":"c"},{"id":"2","media_url":"i.jpg"},{"nope":1}]}""");
+        Assert.Equal(2, wrapped.Count);
+        Assert.Equal("t.jpg", wrapped[0].ImageUrl); Assert.Equal("i.jpg", wrapped[1].ImageUrl);
+        Assert.Single(PostsParser.Parse("""[{"id":"9"}]"""));
+        Assert.Empty(PostsParser.Parse("not json")); Assert.Empty(PostsParser.Parse(null));
+    }
+
+    [Fact]
+    public void Media_rules_limit_formats_and_check_image_signatures()
+    {
+        Assert.Contains(".wav", MediaRules.Kinds["audio"].Ext); Assert.DoesNotContain(".webm", MediaRules.Kinds["audio"].Ext);
+        Assert.Equal(8L * 1024 * 1024, MediaRules.Kinds["image"].MaxBytes);
+        Assert.True(MediaRules.LooksLikeImage(new byte[] { 0xFF, 0xD8, 0xFF, 0xE0 }, ".jpg"));
+        Assert.False(MediaRules.LooksLikeImage(new byte[] { 0x4D, 0x5A, 0x90, 0x00 }, ".jpg"));
+        Assert.True(MediaRules.LooksLikeImage(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A }, ".png"));
+    }
+
+    [Fact]
+    public void Validator_accepts_media_and_showcase_and_comment_only_channel()
+    {
+        var acc = Guid.NewGuid();
+        var showcase = """{"elements":[{"title":"A","imageUrl":"https://x.test/media/a.jpg","buttons":[{"type":"web_url","title":"Open","url":"https://x.test"}]}]}""";
+        var ok = new AutomationDto(acc, TriggerType.Dm, "hi", MatchType.Contains, 0, null, null, true, new()
+        {
+            new(MessageType.Audio, "https://x.test/media/a.wav", false), new(MessageType.Video, "https://x.test/media/v.mp4", false), new(MessageType.Showcase, showcase, false)
+        });
+        Assert.Empty(AutomationValidator.Validate(ok));
+
+        var commentOnly = new AutomationDto(acc, TriggerType.Comment, "", MatchType.Contains, 0, null, null, true, new(),
+            MatchAll: true, ReplyChannel: ReplyChannel.Comment, PublicReplyText: "thanks");
+        Assert.Empty(AutomationValidator.Validate(commentOnly));
+        Assert.NotEmpty(AutomationValidator.Validate(commentOnly with { PublicReplyText = " " }));
+        Assert.NotEmpty(AutomationValidator.Validate(commentOnly with { CommentScope = CommentScope.SpecificPosts }));
+        Assert.NotEmpty(AutomationValidator.Validate(ok with { Responses = new() { new(MessageType.Showcase, """{"elements":[{"title":"A","imageUrl":""}]}""", false) } }));
+    }
+
+    [Fact]
     public void Signature_scheme_matcher_accepts_timestamp_prefixed_and_base64_variants()
     {
         var raw = "{\"a\":1}"; var ts = "1700000000"; var secret = "whsec_abc123";
@@ -270,16 +328,19 @@ public class AutomationValidatorTests
 
     [Fact] public void Button_json_ok()
     {
-        var json = """{"message":"pick","buttons":[{"type":"web_url","title":"Site","url":"https://x.com"},{"type":"postback","title":"More","payload":"MORE"}]}""";
+        var json = """{"message":"pick","buttons":[{"type":"web_url","title":"Site","url":"https://x.com"},{"type":"postback","title":"More","payload":"say:More"}]}""";
         Assert.Empty(AutomationValidator.Validate(Ok(new ResponseDto(MessageType.Button, json, false))));
     }
 
     [Fact] public void Button_with_more_than_3_buttons_rejected()
     {
-        var b = """{"type":"postback","title":"x","payload":"p"}""";
+        var b = """{"type":"postback","title":"x","payload":"say:p"}""";
         var json = $$"""{"message":"m","buttons":[{{b}},{{b}},{{b}},{{b}}]}""";
         Assert.NotEmpty(AutomationValidator.Validate(Ok(new ResponseDto(MessageType.Button, json, false))));
     }
+
+    [Fact] public void Button_postback_with_foreign_payload_rejected() =>
+        Assert.NotEmpty(AutomationValidator.Validate(Ok(new ResponseDto(MessageType.Button, """{"message":"m","buttons":[{"type":"postback","title":"x","payload":"follow_retry:abc"}]}""", false))));
 
     [Fact] public void Button_postback_without_payload_rejected() =>
         Assert.NotEmpty(AutomationValidator.Validate(Ok(new ResponseDto(MessageType.Button, """{"message":"m","buttons":[{"type":"postback","title":"x"}]}""", false))));

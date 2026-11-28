@@ -6,8 +6,12 @@ public enum TenantRole { Owner = 1, Admin = 2, Viewer = 3 }
 public enum SubscriptionStatus { Trial = 0, Active = 1, Expired = 2, Cancelled = 3 }
 public enum TriggerType { Comment = 1, Dm = 2 }
 public enum MatchType { Exact = 1, Contains = 2 }
-public enum MessageType { Text = 1, Image = 2, Button = 3 }
+public enum MessageType { Text = 1, Image = 2, Button = 3, Audio = 4, Video = 5, Showcase = 6 }
+public enum DmScope { AllMessages = 1, StoryReplyOnly = 2 }
+public enum CommentScope { AllPosts = 1, SpecificPosts = 2, Live = 3 }
+[Flags] public enum ReplyChannel { Comment = 1, Dm = 2 }
 public enum InvoiceStatus { Pending = 0, Paid = 1, Failed = 2 }
+public enum TicketStatus { Open = 0, Answered = 1, Closed = 2 }
 
 public class User
 {
@@ -108,6 +112,7 @@ public class InstagramAccount
     public string Username { get; set; } = default!;
     public bool IsActive { get; set; } = true;
     public DateTime? ExpiresAt { get; set; }               // after expiry the user must log in again
+    public string? ProfilePhotoUrl { get; set; }           // from BoxAPI's account list ("profile_photo")
     public ICollection<Automation> Automations { get; set; } = new List<Automation>();
 }
 
@@ -123,6 +128,22 @@ public class Automation
     public int? FollowUpAfterHours { get; set; }           // null = no follow-up
     public string? FollowUpText { get; set; }
     public bool IsActive { get; set; } = true;
+
+    // --- trigger scope ---
+    public DmScope DmScope { get; set; } = DmScope.AllMessages;               // DM: every message, or only replies to a story
+    public CommentScope CommentScope { get; set; } = CommentScope.AllPosts;   // comment: all posts / chosen posts / live
+    public string PostIds { get; set; } = "";                                 // comma-separated media ids for SpecificPosts
+    public bool MatchAll { get; set; }                                        // true = react to ANY text, keywords not needed
+
+    // --- comment automations: where to answer ---
+    public ReplyChannel ReplyChannel { get; set; } = ReplyChannel.Dm;         // public comment reply, DM, or both
+    public string? PublicReplyText { get; set; }                              // one text-only public reply
+
+    // --- follow-gate (a separate step, applied before the DM messages) ---
+    public bool RequireFollow { get; set; }
+    public string? FollowNoticeText { get; set; }                             // null = default text
+    public string? FollowButtonText { get; set; }                             // null = default button label
+
     public ICollection<Response> Responses { get; set; } = new List<Response>();
 }
 
@@ -181,6 +202,8 @@ public class FollowCheck
     public int ResumeFromSort { get; set; }                // SortOrder of the first response that required follow
     public bool FirstSent { get; set; }                    // was the conversation already opened (private reply used)?
     public bool Done { get; set; }
+    public bool WasNotFollowing { get; set; }              // the user was told to follow first
+    public bool Converted { get; set; }                    // ...and then followed and got the messages (a follower we won)
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
 
@@ -191,5 +214,51 @@ public class ConnectSession
     public Guid TenantId { get; set; }
     public Guid UserId { get; set; }
     public bool Completed { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+
+// A file the customer uploaded (image / audio / video) and that we host ourselves. Only these URLs are accepted in messages.
+public class MediaFile
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid TenantId { get; set; }
+    public string StoredName { get; set; } = default!;     // "<guid>.<ext>" on disk and in the public URL
+    public string OriginalName { get; set; } = "";
+    public string Kind { get; set; } = default!;           // image | audio | video
+    public long SizeBytes { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+
+// Latest answer of an ASYNC BoxAPI action (list_posts, get_profile): the HTTP call only returns 202, the data arrives by webhook.
+public class BoxActionResult
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid AccountId { get; set; }                    // our InstagramAccount.Id
+    public string Kind { get; set; } = default!;           // list_posts | get_profile
+    public bool Success { get; set; }
+    public string? ResultJson { get; set; }
+    public string? ErrorJson { get; set; }
+    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+}
+
+// Support tickets (customer <-> our team). Staff replies are written with FromStaff = true (no admin UI yet).
+public class Ticket
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid TenantId { get; set; }
+    public Guid UserId { get; set; }
+    public string Subject { get; set; } = default!;
+    public TicketStatus Status { get; set; } = TicketStatus.Open;
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+    public ICollection<TicketMessage> Messages { get; set; } = new List<TicketMessage>();
+}
+
+public class TicketMessage
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid TicketId { get; set; }
+    public bool FromStaff { get; set; }
+    public string Body { get; set; } = default!;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }

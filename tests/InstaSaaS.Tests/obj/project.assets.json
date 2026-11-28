@@ -4133,11 +4133,11 @@
   "project": {
     "version": "1.0.0",
     "restore": {
-      "projectUniqueName": "C:\\Users\\Dell\\Desktop\\InstaSaaS\\InstaSaaS\\tests\\InstaSaaS.Tests\\InstaSaaS.Tests.csproj",
+      "projectUniqueName": "C:\\Users\\Dell\\Documents\\GitHub\\InstaSaaS\\tests\\InstaSaaS.Tests\\InstaSaaS.Tests.csproj",
       "projectName": "InstaSaaS.Tests",
-      "projectPath": "C:\\Users\\Dell\\Desktop\\InstaSaaS\\InstaSaaS\\tests\\InstaSaaS.Tests\\InstaSaaS.Tests.csproj",
+      "projectPath": "C:\\Users\\Dell\\Documents\\GitHub\\InstaSaaS\\tests\\InstaSaaS.Tests\\InstaSaaS.Tests.csproj",
       "packagesPath": "C:\\Users\\Dell\\.nuget\\packages\\",
-      "outputPath": "C:\\Users\\Dell\\Desktop\\InstaSaaS\\InstaSaaS\\tests\\InstaSaaS.Tests\\obj\\",
+      "outputPath": "C:\\Users\\Dell\\Documents\\GitHub\\InstaSaaS\\tests\\InstaSaaS.Tests\\obj\\",
       "projectStyle": "PackageReference",
       "fallbackFolders": [
         "C:\\Program Files (x86)\\Microsoft Visual Studio\\Shared\\NuGetPackages"
@@ -4159,8 +4159,8 @@
           "framework": "net8.0",
           "targetAlias": "net8.0",
           "projectReferences": {
-            "C:\\Users\\Dell\\Desktop\\InstaSaaS\\InstaSaaS\\src\\InstaSaaS.Api\\InstaSaaS.Api.csproj": {
-              "projectPath": "C:\\Users\\Dell\\Desktop\\InstaSaaS\\InstaSaaS\\src\\InstaSaaS.Api\\InstaSaaS.Api.csproj"
+            "C:\\Users\\Dell\\Documents\\GitHub\\InstaSaaS\\src\\InstaSaaS.Api\\InstaSaaS.Api.csproj": {
+              "projectPath": "C:\\Users\\Dell\\Documents\\GitHub\\InstaSaaS\\src\\InstaSaaS.Api\\InstaSaaS.Api.csproj"
             }
           }
         }

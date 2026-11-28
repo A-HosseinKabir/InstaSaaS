@@ -1,8 +1,8 @@
 {
   "version": 2,
-  "dgSpecHash": "vBXcghVz51c=",
+  "dgSpecHash": "PA1NXOZJj8M=",
   "success": true,
-  "projectFilePath": "C:\\Users\\Dell\\Desktop\\InstaSaaS\\InstaSaaS\\tests\\InstaSaaS.Tests\\InstaSaaS.Tests.csproj",
+  "projectFilePath": "C:\\Users\\Dell\\Documents\\GitHub\\InstaSaaS\\tests\\InstaSaaS.Tests\\InstaSaaS.Tests.csproj",
   "expectedPackageFiles": [
     "C:\\Users\\Dell\\.nuget\\packages\\azure.core\\1.38.0\\azure.core.1.38.0.nupkg.sha512",
     "C:\\Users\\Dell\\.nuget\\packages\\azure.identity\\1.11.4\\azure.identity.1.11.4.nupkg.sha512",

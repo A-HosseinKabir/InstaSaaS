@@ -44,7 +44,7 @@ export default function AccountsPage() {
 
   return (
     <>
-      <PageHeader title="پیج‌های اینستاگرام" back="/dashboard/more" />
+      <PageHeader title="پیج‌های اینستاگرام" back="/dashboard/settings" />
 
       {q.status === 'success' && <Notice kind="ok">پیج با موفقیت وصل شد 🎉 حالا می‌توانی اتوماسیون بسازی.</Notice>}
       {q.status === 'error' && <Notice kind="err">{REASONS[q.reason ?? ''] ?? 'اتصال انجام نشد. دوباره امتحان کن.'}</Notice>}
