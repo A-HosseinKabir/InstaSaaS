@@ -10,7 +10,8 @@ interface AuthState {
   token: string | null;
   claims: Claims | null;
   isOwner: boolean;
-  canEdit: boolean;            // Owner or Admin
+  canEdit: boolean;            // Owner, Admin or page delegate (a delegate is further limited per page by account.perms)
+  isDelegate: boolean;
   login: (token: string) => void;
   logout: () => void;
 }
@@ -52,7 +53,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return {
       ready, token, claims,
       isOwner: claims?.role === 'Owner',
-      canEdit: claims?.role === 'Owner' || claims?.role === 'Admin',
+      canEdit: claims?.role === 'Owner' || claims?.role === 'Admin' || claims?.role === 'Delegate',
+      isDelegate: claims?.role === 'Delegate',
       login, logout,
     };
   }, [ready, token, login, logout]);

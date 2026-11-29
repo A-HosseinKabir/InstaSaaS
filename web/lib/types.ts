@@ -5,7 +5,7 @@ export type DmScope = 'AllMessages' | 'StoryReplyOnly';
 export type CommentScope = 'AllPosts' | 'SpecificPosts' | 'Live';
 // ReplyChannel is a [Flags] enum; the API serializes combined values as "Comment, Dm"
 export type ReplyChannel = 'Comment' | 'Dm' | 'Comment, Dm';
-export type Role = 'Owner' | 'Admin' | 'Viewer';
+export type Role = 'Owner' | 'Admin' | 'Viewer' | 'Delegate';
 
 export interface ResponseDto { messageType: MessageType; content: string; requireFollow: boolean }
 
@@ -42,7 +42,7 @@ export interface TicketRow { id: string; subject: string; status: 'Open' | 'Answ
 export interface TicketMsg { id: string; fromStaff: boolean; body: string; createdAt: string }
 export interface TicketDetail { id: string; subject: string; status: TicketRow['status']; createdAt: string; messages: TicketMsg[] }
 
-export interface Account { id: string; username: string; isActive: boolean; expiresAt: string | null; profilePhotoUrl: string | null }
+export interface Account { id: string; username: string; isActive: boolean; expiresAt: string | null; profilePhotoUrl: string | null; ghostMode: boolean; perms: number }
 export interface Plan {
   id: string; name: string; priceRial: number; priceToman: number;
   durationDays: number; maxInstagramAccounts: number; maxAutomations: number;
@@ -64,3 +64,26 @@ export interface ButtonContent { message: string; buttons: MessageButton[] }
 export interface ShowcaseButton { type: 'web_url'; title: string; url: string }
 export interface ShowcaseCard { title: string; subtitle: string; imageUrl: string; buttons: ShowcaseButton[] }
 export interface ShowcaseContent { elements: ShowcaseCard[] }
+
+export type InboxLabelKey = 'AwaitingPayment' | 'Purchased' | 'NeedsFollowUp' | 'Important';
+export interface InboxConversation {
+  id: string; igUserId: string; username: string; profilePhotoUrl: string | null;
+  lastPreview: string; lastAt: string; lastDirection: 'In' | 'Out'; unread: number; labels: InboxLabelKey[]; canReply: boolean;
+  starred: boolean; pinned: boolean;
+}
+export interface InboxMessage {
+  id: string; direction: 'In' | 'Out'; kind: 'text' | 'image' | 'video' | 'audio' | 'other';
+  text: string | null; mediaUrl: string | null; storyUrl: string | null; source: string; createdAt: string;
+}
+export interface InboxThread {
+  conversation: InboxConversation & { lastInboundAt: string | null; ghostMode: boolean };
+  hasMore: boolean; messages: InboxMessage[];
+}
+
+export interface PageAccessRow { id: string; name: string; phone: string; perms: string[]; joined: boolean; createdAt: string }
+export interface CommentPost {
+  id: string; mediaType: string | null; imageUrl: string | null; permalink: string | null; caption: string | null; timestamp: string | null;
+  unanswered: number; total: number;
+}
+export interface CommentPostsData { updatedAt: string | null; posts: CommentPost[]; others: { mediaId: string; unanswered: number; total: number }[] }
+export interface CommentRow { id: string; username: string; fromId: string; text: string; createdAt: string; answered: boolean; answeredBy: string | null }

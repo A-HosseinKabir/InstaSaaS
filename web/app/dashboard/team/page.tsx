@@ -11,14 +11,14 @@ import { IconPlus } from '@/components/icons';
 import { ConfirmSheet, ErrorBox, Notice, PageHeader, Sheet, Skeleton, useLoad, useToast } from '@/components/ui';
 
 export default function TeamPage() {
-  const { isOwner, claims, login, logout } = useAuth();
+  const { isOwner, claims, login, logout, isDelegate } = useAuth();
   const router = useRouter();
   const { toast } = useToast();
   const { data, loading, error, reload } = useLoad(async () => {
-    const [members, mine] = await Promise.all([api<Member[]>('/api/team/members'), api<MyInvite[]>('/api/team/my-invites')]);
+    const [members, mine] = await Promise.all([isDelegate ? Promise.resolve([] as Member[]) : api<Member[]>('/api/team/members'), api<MyInvite[]>('/api/team/my-invites')]);
     const pending = isOwner || claims?.role === 'Admin' ? await api<PendingInvite[]>('/api/team/invites').catch(() => []) : [];
     return { members, mine, pending };
-  }, [isOwner, claims?.role]);
+  }, [isOwner, claims?.role, isDelegate]);
 
   const [busy, setBusy] = useState(false);
   const [invite, setInvite] = useState(false);

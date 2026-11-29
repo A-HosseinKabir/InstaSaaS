@@ -2,7 +2,7 @@
 // Multi-tenant: every tenant-owned row carries TenantId (or reaches it via a parent).
 namespace InstaSaaS.Domain;
 
-public enum TenantRole { Owner = 1, Admin = 2, Viewer = 3 }
+public enum TenantRole { Owner = 1, Admin = 2, Viewer = 3, Delegate = 4 }   // Delegate: sees only the pages (and features) listed in PageAccess
 public enum SubscriptionStatus { Trial = 0, Active = 1, Expired = 2, Cancelled = 3 }
 public enum TriggerType { Comment = 1, Dm = 2 }
 public enum MatchType { Exact = 1, Contains = 2 }
@@ -113,6 +113,7 @@ public class InstagramAccount
     public bool IsActive { get; set; } = true;
     public DateTime? ExpiresAt { get; set; }               // after expiry the user must log in again
     public string? ProfilePhotoUrl { get; set; }           // from BoxAPI's account list ("profile_photo")
+    public bool SendSeen { get; set; }                     // inbox: false = "ghost mode" (default): opening a thread never marks it seen in Instagram
     public ICollection<Automation> Automations { get; set; } = new List<Automation>();
 }
 
@@ -261,4 +262,78 @@ public class TicketMessage
     public bool FromStaff { get; set; }
     public string Body { get; set; } = default!;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+
+
+// ---------- Direct-message inbox ("ghost" mode: we only store what the webhooks tell us and NEVER send a seen marker) ----------
+public enum MessageDirection { In = 1, Out = 2 }
+
+[Flags]
+public enum ConversationLabels { None = 0, AwaitingPayment = 1, Purchased = 2, NeedsFollowUp = 4, Important = 8 }
+
+public class Conversation
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid AccountId { get; set; }
+    public InstagramAccount Account { get; set; } = default!;
+    public string IgUserId { get; set; } = default!;          // the customer (Instagram-scoped id)
+    public string Username { get; set; } = "";
+    public string? ProfilePhotoUrl { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime LastMessageAt { get; set; } = DateTime.UtcNow;
+    public DateTime? LastInboundAt { get; set; }               // the 24h reply window starts from here
+    public MessageDirection LastDirection { get; set; }       // In = the customer wrote last = "unanswered"
+    public string LastPreview { get; set; } = "";
+    public int UnreadCount { get; set; }                       // OUR dashboard's read state; unrelated to Instagram's "seen"
+    public bool IsStarred { get; set; }
+    public bool IsPinned { get; set; }
+    public DateTime? SeenAt { get; set; }                      // last time we told Instagram the customer's messages were seen (ghost mode off only)
+    public ConversationLabels Labels { get; set; }
+    public ICollection<InboxMessage> Messages { get; set; } = new List<InboxMessage>();
+}
+
+public class InboxMessage
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid ConversationId { get; set; }
+    public Conversation Conversation { get; set; } = default!;
+    public MessageDirection Direction { get; set; }
+    public string Kind { get; set; } = "text";                 // text | image | video | audio | other
+    public string? Text { get; set; }
+    public string? StoryUrl { get; set; }                // customer message that replied to one of our stories: preview link ("" = story reply without preview)
+    public string? MediaUrl { get; set; }
+    public string? ExternalId { get; set; }                    // Instagram message id (mid) or webhook event id: de-duplication
+    public string Source { get; set; } = "customer";          // customer | manual | automation | instagram
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+
+// What a page delegate may use on ONE connected page. The delegate joins the tenant as role Delegate (after accepting the SMS invite)
+// and is matched to these rows by phone number.
+[Flags] public enum PagePerms { None = 0, DmAutomations = 1, CommentAutomations = 2, Inbox = 4, UnansweredComments = 8, All = 15 }
+
+public class PageAccess
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid AccountId { get; set; }
+    public InstagramAccount Account { get; set; } = default!;
+    public string Name { get; set; } = default!;
+    public string Phone { get; set; } = default!;          // normalized 09xxxxxxxxx
+    public PagePerms Perms { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+
+// Every comment we receive by webhook (BoxAPI has no "list comments" action, so only comments that arrive while the app is connected are known).
+public class CommentRecord
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid AccountId { get; set; }
+    public InstagramAccount Account { get; set; } = default!;
+    public string MediaId { get; set; } = "";              // the post/reel/live the comment is under ("" when unknown)
+    public string CommentId { get; set; } = default!;
+    public string FromId { get; set; } = "";
+    public string Username { get; set; } = "";
+    public string Text { get; set; } = "";
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime? AnsweredAt { get; set; }
+    public string? AnsweredBy { get; set; }                // automation | manual
 }

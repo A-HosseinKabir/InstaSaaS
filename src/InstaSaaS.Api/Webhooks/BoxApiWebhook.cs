@@ -87,14 +87,31 @@ public static class BoxApiWebhookParser
             {
                 var item = data.ValueKind == JsonValueKind.Object && data.TryGetProperty("messaging", out var arr)
                            && arr.ValueKind == JsonValueKind.Array && arr.GetArrayLength() > 0 ? arr[0] : data;
-                if (item.ValueKind == JsonValueKind.Object && item.TryGetProperty("message", out var m)
-                    && m.ValueKind == JsonValueKind.Object && m.TryGetProperty("is_echo", out var echo) && echo.ValueKind == JsonValueKind.True)
-                    return null;
+                var isEcho = item.ValueKind == JsonValueKind.Object && item.TryGetProperty("message", out var m)
+                    && m.ValueKind == JsonValueKind.Object && m.TryGetProperty("is_echo", out var echo) && echo.ValueKind == JsonValueKind.True;
                 var sender = Nested(item, "sender", "id");
                 var text = Nested(item, "message", "text");
+                var mid = Nested(item, "message", "mid");
+                string? attType = null, attUrl = null;
+                if (item.ValueKind == JsonValueKind.Object && item.TryGetProperty("message", out var msg) && msg.ValueKind == JsonValueKind.Object
+                    && msg.TryGetProperty("attachments", out var atts) && atts.ValueKind == JsonValueKind.Array && atts.GetArrayLength() > 0)
+                {
+                    attType = Str(atts[0], "type"); attUrl = Nested(atts[0], "payload", "url");
+                }
+                // reply to a story (or an emoji reaction on one: Instagram delivers it as a text message with reply_to.story)
+                var storyId = Deep(item, "message", "reply_to", "story", "id");
+                var storyUrl = Deep(item, "message", "reply_to", "story", "url");
+                var isStory = storyId is not null || storyUrl is not null;
                 if (sender is null) { unparsed = true; return null; }
-                if (text is null) return null;        // attachment / sticker / reaction without text: nothing to match
-                return new IncomingEvent(eventId, boxAccount, TriggerType.Dm, sender, Nested(item, "sender", "username") ?? "", text);
+                if (isEcho)
+                {   // sender = our page, recipient = the customer
+                    var customer = Nested(item, "recipient", "id");
+                    return customer is null || (text is null && attType is null) ? null
+                        : new EchoEvent(eventId, boxAccount, customer, text, attType, attUrl, mid);
+                }
+                if (text is null && attType is null) return null;      // reaction / unsupported item
+                return new IncomingEvent(eventId, boxAccount, TriggerType.Dm, sender, Nested(item, "sender", "username") ?? "", text ?? "",
+                    IsStoryReply: isStory, MessageId: mid, AttachmentType: attType, AttachmentUrl: attUrl, StoryUrl: storyUrl);
             }
             case "comments":
             {
@@ -111,7 +128,7 @@ public static class BoxApiWebhookParser
             {
                 var ok = data.ValueKind == JsonValueKind.Object && data.TryGetProperty("success", out var sx) && sx.ValueKind == JsonValueKind.True;
                 string? Raw(string n) => data.ValueKind == JsonValueKind.Object && data.TryGetProperty(n, out var v) && v.ValueKind != JsonValueKind.Null ? v.GetRawText() : null;
-                return new ActionResultEvent(eventId, boxAccount, evName["action.".Length..], ok, Raw("result"), Raw("error"));
+                return new ActionResultEvent(eventId, boxAccount, evName["action.".Length..], ok, Raw("result"), Raw("error"), Raw("request"));
             }
             case "messaging_postbacks":   // real shape: data = {sender:{id}, recipient:{id}, postback:{title,payload,mid}}
             {
@@ -155,6 +172,13 @@ public static class BoxApiWebhookParser
 
     private static string? Str(JsonElement e, string n) =>
         e.ValueKind == JsonValueKind.Object && e.TryGetProperty(n, out var v) && v.ValueKind != JsonValueKind.Null ? v.ToString() : null;
+    private static string? Deep(JsonElement e, params string[] path)
+    {
+        foreach (var k in path.Take(path.Length - 1))
+            if (e.ValueKind != JsonValueKind.Object || !e.TryGetProperty(k, out e)) return null;
+        return Str(e, path[^1]);
+    }
+
     private static string? Nested(JsonElement e, string a, string b) =>
         e.ValueKind == JsonValueKind.Object && e.TryGetProperty(a, out var x) ? Str(x, b) : null;
 }

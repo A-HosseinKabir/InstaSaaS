@@ -309,9 +309,9 @@ export default function AutomationWizard({ id, type }: { id?: string; type?: Tri
                   <span className="item-ico"><IconDm /></span>
                   <span><b>هر پیامی که در دایرکت می‌آید</b><span className="muted">هر کسی در دایرکت پیج پیام بدهد، بررسی می‌شود.</span></span>
                 </button>
-                <button role="radio" aria-checked={d.dmScope === 'StoryReplyOnly'} className="choice" disabled>
+                <button role="radio" aria-checked={d.dmScope === 'StoryReplyOnly'} className="choice" onClick={() => upd({ dmScope: 'StoryReplyOnly' })}>
                   <span className="item-ico"><IconComment /></span>
-                  <span><b>فقط ریپلای روی استوری <span className="badge">به‌زودی</span></b><span className="muted">فقط وقتی کسی به استوری پیجت جواب می‌دهد.</span></span>
+                  <span><b>فقط ریپلای روی استوری</b><span className="muted">فقط وقتی کسی به استوری پیجت جواب می‌دهد (ریکشن ایموجی هم حساب می‌شود).</span></span>
                 </button>
               </div>
             </>

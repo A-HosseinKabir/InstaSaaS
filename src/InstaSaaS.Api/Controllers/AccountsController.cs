@@ -8,6 +8,8 @@ using Microsoft.Extensions.Options;
 
 namespace InstaSaaS.Api;
 
+public record GhostDto(bool Enabled);
+
 [ApiController, Route("api/accounts")]
 public class AccountsController : ControllerBase
 {
@@ -16,8 +18,9 @@ public class AccountsController : ControllerBase
     private readonly BoxApiOptions _opt;
     private readonly IConfiguration _cfg;
     private readonly ILogger<AccountsController> _log;
-    public AccountsController(AppDbContext db, BoxApiClient box, IOptions<BoxApiOptions> opt, IConfiguration cfg, ILogger<AccountsController> log)
-    { _db = db; _box = box; _opt = opt.Value; _cfg = cfg; _log = log; }
+    private readonly AccessGuard _guard;
+    public AccountsController(AppDbContext db, BoxApiClient box, IOptions<BoxApiOptions> opt, IConfiguration cfg, ILogger<AccountsController> log, AccessGuard guard)
+    { _db = db; _box = box; _opt = opt.Value; _cfg = cfg; _log = log; _guard = guard; }
 
     private Guid Tid => Guid.Parse(User.FindFirst("tid")!.Value);
     private Guid Uid => Guid.Parse(User.FindFirst("sub")!.Value);
@@ -76,9 +79,27 @@ public class AccountsController : ControllerBase
         return Redirect($"{front}/dashboard/accounts?status=success");
     }
 
-    [Authorize(Policy = "AnyMember"), HttpGet]
-    public async Task<IActionResult> List(CancellationToken ct) =>
-        Ok(await _db.InstagramAccounts.AsNoTracking().Select(a => new { a.Id, a.Username, a.IsActive, a.ExpiresAt, a.ProfilePhotoUrl }).ToListAsync(ct));
+    // perms: what the caller may use on that page (15 = everything; a delegate only sees the pages shared with them).
+    [Authorize(Policy = "AnyOrDelegate"), HttpGet]
+    public async Task<IActionResult> List(CancellationToken ct)
+    {
+        var rows = await _db.InstagramAccounts.AsNoTracking().Select(a => new { a.Id, a.Username, a.IsActive, a.ExpiresAt, a.ProfilePhotoUrl, ghostMode = !a.SendSeen }).ToListAsync(ct);
+        if (!AccessGuard.IsDelegate(User)) return Ok(rows.Select(a => new { a.Id, a.Username, a.IsActive, a.ExpiresAt, a.ProfilePhotoUrl, a.ghostMode, perms = (int)PagePerms.All }));
+        var mine = await _guard.MineAsync(User, ct);
+        return Ok(rows.Where(a => mine.ContainsKey(a.Id)).Select(a => new { a.Id, a.Username, a.IsActive, a.ExpiresAt, a.ProfilePhotoUrl, a.ghostMode, perms = (int)mine[a.Id] }));
+    }
+
+    // Ghost mode (default ON): reading the inbox never marks messages as seen. Turning it OFF makes opening a thread send "seen".
+    [Authorize(Policy = "AdminOrDelegate"), HttpPut("{id:guid}/ghost")]
+    public async Task<IActionResult> SetGhost(Guid id, GhostDto dto, CancellationToken ct)
+    {
+        if (!await _guard.HasAnyAsync(User, id, PagePerms.Inbox, ct)) return Forbid();
+        var acc = await _db.InstagramAccounts.FirstOrDefaultAsync(a => a.Id == id, ct);
+        if (acc is null) return NotFound();
+        acc.SendSeen = !dto.Enabled;
+        await _db.SaveChangesAsync(ct);
+        return Ok(new { ghostMode = !acc.SendSeen });
+    }
 
     // Refresh name/photo from BoxAPI's account list (sync, documented shape) and also ask get_profile (async; its raw answer is logged
     // by the webhook handler so we can see its real fields).
@@ -98,9 +119,10 @@ public class AccountsController : ControllerBase
     }
 
     // Posts for the "specific posts" picker. BoxAPI answers by webhook: POST refresh -> poll GET until updatedAt changes.
-    [Authorize(Policy = "AdminOrAbove"), HttpPost("{id:guid}/posts/refresh")]
+    [Authorize(Policy = "AdminOrDelegate"), HttpPost("{id:guid}/posts/refresh")]
     public async Task<IActionResult> RefreshPosts(Guid id, [FromQuery] int limit = 30, CancellationToken ct = default)
     {
+        if (!await _guard.HasAnyAsync(User, id, PagePerms.CommentAutomations | PagePerms.UnansweredComments, ct)) return Forbid();
         var acc = await _db.InstagramAccounts.AsNoTracking().FirstOrDefaultAsync(a => a.Id == id, ct);
         if (acc is null) return NotFound();
         try { await _box.RequestListPosts(acc.BoxAccountId, Math.Clamp(limit, 1, 100), ct); }
@@ -108,9 +130,10 @@ public class AccountsController : ControllerBase
         return Accepted();
     }
 
-    [Authorize(Policy = "AnyMember"), HttpGet("{id:guid}/posts")]
+    [Authorize(Policy = "AnyOrDelegate"), HttpGet("{id:guid}/posts")]
     public async Task<IActionResult> Posts(Guid id, CancellationToken ct)
     {
+        if (!await _guard.HasAnyAsync(User, id, PagePerms.CommentAutomations | PagePerms.UnansweredComments, ct)) return Forbid();
         var acc = await _db.InstagramAccounts.AsNoTracking().FirstOrDefaultAsync(a => a.Id == id, ct);
         if (acc is null) return NotFound();
         var row = await _db.ActionResults.AsNoTracking().FirstOrDefaultAsync(r => r.AccountId == id && r.Kind == "list_posts", ct);

@@ -128,6 +128,60 @@ namespace InstaSaaS.Api.Migrations
                     b.ToTable("ActionResults");
                 });
 
+            modelBuilder.Entity("InstaSaaS.Domain.CommentRecord", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("AccountId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("AnsweredAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("AnsweredBy")
+                        .HasMaxLength(12)
+                        .HasColumnType("nvarchar(12)");
+
+                    b.Property<string>("CommentId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("FromId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("MediaId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("Text")
+                        .IsRequired()
+                        .HasMaxLength(2200)
+                        .HasColumnType("nvarchar(2200)");
+
+                    b.Property<string>("Username")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AccountId", "CommentId")
+                        .IsUnique();
+
+                    b.HasIndex("AccountId", "MediaId", "AnsweredAt");
+
+                    b.ToTable("Comments");
+                });
+
             modelBuilder.Entity("InstaSaaS.Domain.ConnectSession", b =>
                 {
                     b.Property<Guid>("Id")
@@ -149,6 +203,71 @@ namespace InstaSaaS.Api.Migrations
                     b.HasKey("Id");
 
                     b.ToTable("ConnectSessions");
+                });
+
+            modelBuilder.Entity("InstaSaaS.Domain.Conversation", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("AccountId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("IgUserId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<bool>("IsPinned")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("IsStarred")
+                        .HasColumnType("bit");
+
+                    b.Property<int>("Labels")
+                        .HasColumnType("int");
+
+                    b.Property<int>("LastDirection")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("LastInboundAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("LastMessageAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("LastPreview")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("ProfilePhotoUrl")
+                        .HasMaxLength(2000)
+                        .HasColumnType("nvarchar(2000)");
+
+                    b.Property<DateTime?>("SeenAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("UnreadCount")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Username")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AccountId", "IgUserId")
+                        .IsUnique();
+
+                    b.HasIndex("AccountId", "LastMessageAt");
+
+                    b.ToTable("Conversations");
                 });
 
             modelBuilder.Entity("InstaSaaS.Domain.FollowCheck", b =>
@@ -210,6 +329,58 @@ namespace InstaSaaS.Api.Migrations
                     b.ToTable("FollowChecks");
                 });
 
+            modelBuilder.Entity("InstaSaaS.Domain.InboxMessage", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ConversationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("Direction")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ExternalId")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("nvarchar(10)");
+
+                    b.Property<string>("MediaUrl")
+                        .HasMaxLength(2000)
+                        .HasColumnType("nvarchar(2000)");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasMaxLength(12)
+                        .HasColumnType("nvarchar(12)");
+
+                    b.Property<string>("StoryUrl")
+                        .HasMaxLength(2000)
+                        .HasColumnType("nvarchar(2000)");
+
+                    b.Property<string>("Text")
+                        .HasMaxLength(4000)
+                        .HasColumnType("nvarchar(4000)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ConversationId", "CreatedAt");
+
+                    b.HasIndex("ConversationId", "ExternalId")
+                        .IsUnique()
+                        .HasFilter("[ExternalId] IS NOT NULL");
+
+                    b.ToTable("InboxMessages");
+                });
+
             modelBuilder.Entity("InstaSaaS.Domain.InstagramAccount", b =>
                 {
                     b.Property<Guid>("Id")
@@ -233,6 +404,9 @@ namespace InstaSaaS.Api.Migrations
                     b.Property<string>("ProfilePhotoUrl")
                         .HasMaxLength(2000)
                         .HasColumnType("nvarchar(2000)");
+
+                    b.Property<bool>("SendSeen")
+                        .HasColumnType("bit");
 
                     b.Property<Guid>("TenantId")
                         .HasColumnType("uniqueidentifier");
@@ -388,6 +562,39 @@ namespace InstaSaaS.Api.Migrations
                     b.HasIndex("Phone", "CreatedAt");
 
                     b.ToTable("OtpCodes");
+                });
+
+            modelBuilder.Entity("InstaSaaS.Domain.PageAccess", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("AccountId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(60)
+                        .HasColumnType("nvarchar(60)");
+
+                    b.Property<int>("Perms")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Phone")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AccountId", "Phone")
+                        .IsUnique();
+
+                    b.ToTable("PageAccesses");
                 });
 
             modelBuilder.Entity("InstaSaaS.Domain.PaymentTransaction", b =>
@@ -719,6 +926,39 @@ namespace InstaSaaS.Api.Migrations
                     b.Navigation("Account");
                 });
 
+            modelBuilder.Entity("InstaSaaS.Domain.CommentRecord", b =>
+                {
+                    b.HasOne("InstaSaaS.Domain.InstagramAccount", "Account")
+                        .WithMany()
+                        .HasForeignKey("AccountId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Account");
+                });
+
+            modelBuilder.Entity("InstaSaaS.Domain.Conversation", b =>
+                {
+                    b.HasOne("InstaSaaS.Domain.InstagramAccount", "Account")
+                        .WithMany()
+                        .HasForeignKey("AccountId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Account");
+                });
+
+            modelBuilder.Entity("InstaSaaS.Domain.InboxMessage", b =>
+                {
+                    b.HasOne("InstaSaaS.Domain.Conversation", "Conversation")
+                        .WithMany("Messages")
+                        .HasForeignKey("ConversationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Conversation");
+                });
+
             modelBuilder.Entity("InstaSaaS.Domain.InstagramAccount", b =>
                 {
                     b.HasOne("InstaSaaS.Domain.Tenant", null)
@@ -726,6 +966,17 @@ namespace InstaSaaS.Api.Migrations
                         .HasForeignKey("TenantId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("InstaSaaS.Domain.PageAccess", b =>
+                {
+                    b.HasOne("InstaSaaS.Domain.InstagramAccount", "Account")
+                        .WithMany()
+                        .HasForeignKey("AccountId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Account");
                 });
 
             modelBuilder.Entity("InstaSaaS.Domain.PaymentTransaction", b =>
@@ -795,6 +1046,11 @@ namespace InstaSaaS.Api.Migrations
             modelBuilder.Entity("InstaSaaS.Domain.Automation", b =>
                 {
                     b.Navigation("Responses");
+                });
+
+            modelBuilder.Entity("InstaSaaS.Domain.Conversation", b =>
+                {
+                    b.Navigation("Messages");
                 });
 
             modelBuilder.Entity("InstaSaaS.Domain.InstagramAccount", b =>

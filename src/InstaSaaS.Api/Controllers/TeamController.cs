@@ -74,7 +74,7 @@ public class TeamController : ControllerBase
         var viewer = User.IsInRole("Viewer");
         var ownerId = (await _db.Tenants.AsNoTracking().FirstAsync(t => t.Id == Tid, ct)).OwnerId;
         var rows = await _db.TenantMembers.AsNoTracking().Include(m => m.User)
-            .Where(m => m.TenantId == Tid).OrderBy(m => m.Role).ThenBy(m => m.CreatedAt).ToListAsync(ct);
+            .Where(m => m.TenantId == Tid && m.Role != TenantRole.Delegate).OrderBy(m => m.Role).ThenBy(m => m.CreatedAt).ToListAsync(ct);   // delegates live under "page access"
         return Ok(rows.Select(m => new
         {
             userId = m.UserId,
@@ -91,6 +91,8 @@ public class TeamController : ControllerBase
         if (dto.Role is not (TenantRole.Admin or TenantRole.Viewer)) return BadRequest(new { error = "نقش فقط Admin یا Viewer می‌تواند باشد" });
         var tenant = await _db.Tenants.AsNoTracking().FirstAsync(t => t.Id == Tid, ct);
         if (userId == tenant.OwnerId) return BadRequest(new { error = "نقش مالک قابل تغییر نیست" });
+        if (await _db.TenantMembers.AnyAsync(m => m.TenantId == Tid && m.UserId == userId && m.Role == TenantRole.Delegate, ct))
+            return BadRequest(new { error = "دسترسی این کاربر از بخش «دسترسی ادمین» مدیریت می‌شود" });
 
         var n = await _db.TenantMembers.Where(m => m.TenantId == Tid && m.UserId == userId)
             .ExecuteUpdateAsync(s => s.SetProperty(m => m.Role, dto.Role), ct);
@@ -134,7 +136,7 @@ public class TeamController : ControllerBase
     [Authorize(Policy = "AdminOrAbove"), HttpGet("invites")]
     public async Task<IActionResult> PendingInvites(CancellationToken ct) =>
         Ok(await _db.TenantInvites.AsNoTracking()
-            .Where(i => i.TenantId == Tid && i.AcceptedAt == null && i.ExpiresAt > DateTime.UtcNow)
+            .Where(i => i.TenantId == Tid && i.AcceptedAt == null && i.ExpiresAt > DateTime.UtcNow && i.Role != TenantRole.Delegate)
             .OrderByDescending(i => i.ExpiresAt)
             .Select(i => new { i.Id, i.Phone, Role = i.Role.ToString(), i.ExpiresAt }).ToListAsync(ct));
 

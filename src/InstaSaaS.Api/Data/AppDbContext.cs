@@ -30,6 +30,10 @@ public class AppDbContext : DbContext
     public DbSet<Ticket> Tickets => Set<Ticket>();
     public DbSet<TicketMessage> TicketMessages => Set<TicketMessage>();
     public DbSet<BoxActionResult> ActionResults => Set<BoxActionResult>();
+    public DbSet<Conversation> Conversations => Set<Conversation>();
+    public DbSet<InboxMessage> InboxMessages => Set<InboxMessage>();
+    public DbSet<PageAccess> PageAccesses => Set<PageAccess>();
+    public DbSet<CommentRecord> Comments => Set<CommentRecord>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -109,6 +113,51 @@ public class AppDbContext : DbContext
         // so the filters let everything through) and must therefore scope by account/tenant explicitly.
         b.Entity<InstagramAccount>().HasQueryFilter(a => _tenant.TenantId == null || a.TenantId == _tenant.TenantId);
         b.Entity<Automation>().HasQueryFilter(a => _tenant.TenantId == null || a.Account.TenantId == _tenant.TenantId);
+        b.Entity<Conversation>(e =>
+        {
+            e.HasOne(x => x.Account).WithMany().HasForeignKey(x => x.AccountId).OnDelete(DeleteBehavior.Cascade);
+            e.Property(x => x.IgUserId).HasMaxLength(64);
+            e.Property(x => x.Username).HasMaxLength(100);
+            e.Property(x => x.ProfilePhotoUrl).HasMaxLength(2000);
+            e.Property(x => x.LastPreview).HasMaxLength(200);
+            e.HasIndex(x => new { x.AccountId, x.IgUserId }).IsUnique();
+            e.HasIndex(x => new { x.AccountId, x.LastMessageAt });
+            e.HasQueryFilter(c => _tenant.TenantId == null || c.Account.TenantId == _tenant.TenantId);
+        });
+        b.Entity<InboxMessage>(e =>
+        {
+            e.HasOne(x => x.Conversation).WithMany(c => c.Messages).HasForeignKey(x => x.ConversationId).OnDelete(DeleteBehavior.Cascade);
+            e.Property(x => x.Kind).HasMaxLength(10);
+            e.Property(x => x.Text).HasMaxLength(4000);
+            e.Property(x => x.MediaUrl).HasMaxLength(2000);
+            e.Property(x => x.StoryUrl).HasMaxLength(2000);
+            e.Property(x => x.ExternalId).HasMaxLength(200);
+            e.Property(x => x.Source).HasMaxLength(12);
+            e.HasIndex(x => new { x.ConversationId, x.CreatedAt });
+            e.HasIndex(x => new { x.ConversationId, x.ExternalId }).IsUnique().HasFilter("[ExternalId] IS NOT NULL");
+            e.HasQueryFilter(m => _tenant.TenantId == null || m.Conversation.Account.TenantId == _tenant.TenantId);
+        });
+        b.Entity<PageAccess>(e =>
+        {
+            e.HasOne(x => x.Account).WithMany().HasForeignKey(x => x.AccountId).OnDelete(DeleteBehavior.Cascade);
+            e.Property(x => x.Name).HasMaxLength(60);
+            e.Property(x => x.Phone).HasMaxLength(20);
+            e.HasIndex(x => new { x.AccountId, x.Phone }).IsUnique();
+            e.HasQueryFilter(x => _tenant.TenantId == null || x.Account.TenantId == _tenant.TenantId);
+        });
+        b.Entity<CommentRecord>(e =>
+        {
+            e.HasOne(x => x.Account).WithMany().HasForeignKey(x => x.AccountId).OnDelete(DeleteBehavior.Cascade);
+            e.Property(x => x.MediaId).HasMaxLength(64);
+            e.Property(x => x.CommentId).HasMaxLength(64);
+            e.Property(x => x.FromId).HasMaxLength(64);
+            e.Property(x => x.Username).HasMaxLength(100);
+            e.Property(x => x.Text).HasMaxLength(2200);
+            e.Property(x => x.AnsweredBy).HasMaxLength(12);
+            e.HasIndex(x => new { x.AccountId, x.CommentId }).IsUnique();
+            e.HasIndex(x => new { x.AccountId, x.MediaId, x.AnsweredAt });
+            e.HasQueryFilter(x => _tenant.TenantId == null || x.Account.TenantId == _tenant.TenantId);
+        });
         b.Entity<Invoice>().HasQueryFilter(i => _tenant.TenantId == null || i.TenantId == _tenant.TenantId);
     }
 }

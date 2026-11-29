@@ -114,8 +114,13 @@ public class BoxApiClient
             fields = new[] { "id", "media_type", "media_url", "thumbnail_url", "permalink", "caption", "timestamp" }
         }, ct);
 
+    // GUESS (not in the docs I have): mark the customer's messages as seen. Only used when the user turns ghost mode OFF.
+    public Task MarkSeen(Guid account, string recipientId, CancellationToken ct) =>
+        SendAsync(HttpMethod.Post, "/service/actions/mark_seen", new { account_id = account, recipient_id = recipientId }, ct);
+
     public Task RequestGetProfile(Guid account, CancellationToken ct) =>
         SendAsync(HttpMethod.Post, "/service/actions/get_profile", new { account_id = account }, ct);
+
 
     // DELETE /service/accounts/{id}: irreversible on BoxAPI's side
     public Task DeleteAccount(Guid boxAccountId, CancellationToken ct) =>
@@ -158,6 +163,9 @@ public class BoxApiGateway : IInstagramGateway
 
     public Task SendDirectTextAsync(InstagramAccount a, string recipientId, string text, CancellationToken ct) =>
         _box.SendMessage(a.BoxAccountId, recipientId, text, null, ct);
+
+    public Task MarkSeenAsync(InstagramAccount a, string customerId, CancellationToken ct) => _box.MarkSeen(a.BoxAccountId, customerId, ct);
+
 
     public Task SendTextAsync(InstagramAccount a, IncomingEvent src, string text, bool isFirst, CancellationToken ct, IEnumerable<BoxButton>? buttons = null) =>
         Core(a, src, text, buttons, isFirst, ct);

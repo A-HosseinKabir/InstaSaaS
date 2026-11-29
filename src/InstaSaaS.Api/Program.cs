@@ -48,7 +48,12 @@ builder.Services.AddHttpClient<IPaymentGateway, ZibalGateway>();
 
 builder.Services.AddScoped<OtpAuthService>();
 builder.Services.AddSingleton<JwtService>();
-builder.Services.AddScoped<IInstagramGateway, BoxApiGateway>();
+builder.Services.AddScoped<BoxApiGateway>();
+builder.Services.AddScoped<IInstagramGateway>(sp => new InboxRecordingGateway(
+    sp.GetRequiredService<BoxApiGateway>(), sp, sp.GetRequiredService<ILogger<InboxRecordingGateway>>()));
+builder.Services.AddScoped<InboxService>();
+builder.Services.AddScoped<CommentService>();
+builder.Services.AddScoped<AccessGuard>();
 builder.Services.AddScoped<AutomationProcessor>();
 builder.Services.AddScoped<FollowGateService>();
 builder.Services.AddScoped<ActionResultService>();
@@ -82,6 +87,8 @@ builder.Services.AddAuthorization(o =>
     o.AddPolicy("OwnerOnly", p => p.RequireRole("Owner"));
     o.AddPolicy("AdminOrAbove", p => p.RequireRole("Owner", "Admin"));
     o.AddPolicy("AnyMember", p => p.RequireRole("Owner", "Admin", "Viewer"));
+    o.AddPolicy("AnyOrDelegate", p => p.RequireRole("Owner", "Admin", "Viewer", "Delegate"));   // read access; delegates are narrowed per page by AccessGuard
+    o.AddPolicy("AdminOrDelegate", p => p.RequireRole("Owner", "Admin", "Delegate"));
 });
 
 // Per-IP limiter (a plain AddFixedWindowLimiter would be ONE global bucket shared by every visitor).

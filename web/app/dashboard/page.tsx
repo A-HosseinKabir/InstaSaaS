@@ -6,21 +6,22 @@ import { useAccount } from '@/lib/account';
 import { useAuth } from '@/lib/auth';
 import { faNum } from '@/lib/format';
 import type { Automation, Subscription } from '@/lib/types';
-import AccountHeader from '@/components/AccountHeader';
-import { IconCheck, IconComment, IconDm } from '@/components/icons';
+import PageBar from '@/components/PageBar';
+import { can } from '@/lib/perms';
+import { IconCheck, IconComment, IconDm, IconShield } from '@/components/icons';
 import { ErrorBox, Skeleton, useLoad } from '@/components/ui';
 
 export default function Home() {
-  const { canEdit } = useAuth();
+  const { canEdit, isOwner, isDelegate } = useAuth();
   const { selected, accounts, loading: accLoading } = useAccount();
   const accId = selected?.id;
   const { data, loading, error, reload } = useLoad(async () => {
     const [subscription, automations] = await Promise.all([
-      api<Subscription>('/api/billing/subscription'),
+      isDelegate ? Promise.resolve({ status: 'Active', daysLeft: null } as Subscription) : api<Subscription>('/api/billing/subscription'),
       accId ? api<Automation[]>(`/api/automations?accountId=${accId}`) : Promise.resolve([] as Automation[]),
     ]);
     return { subscription, automations };
-  }, [accId]);
+  }, [accId, isDelegate]);
 
   if (accLoading || loading) return <><Skeleton h={64} /><Skeleton h={120} n={2} /></>;
   if (error || !data) return <ErrorBox text={error ?? 'خطا'} onRetry={reload} />;
@@ -31,10 +32,11 @@ export default function Home() {
   const dm = automations.filter((a) => a.triggerType === 'Dm');
   const cm = automations.filter((a) => a.triggerType === 'Comment');
   const active = (l: Automation[]) => l.filter((a) => a.isActive).length;
+  const perms = selected?.perms ?? 0;
 
   return (
     <>
-      <AccountHeader />
+      <PageBar />
 
       {expired && (
         <div className="notice notice-err">
@@ -51,22 +53,45 @@ export default function Home() {
 
       {hasPage ? (
         <section className="stack" aria-label="بخش‌ها">
-          <Link href="/dashboard/dm" className="card big-card">
+          {can(perms, 'DmAutomations') && <Link href="/dashboard/dm" className="card big-card">
             <span className="item-ico"><IconDm /></span>
             <span className="grow">
               <b className="big-title">پاسخ دایرکت</b>
               <span className="muted">جواب خودکار به پیام‌هایی که در دایرکت می‌آید.</span>
               <span className="badge badge-brand" style={{ marginTop: 8 }}>{dm.length ? `${faNum(active(dm))} فعال از ${faNum(dm.length)}` : 'هنوز چیزی نساخته‌ای'}</span>
             </span>
-          </Link>
-          <Link href="/dashboard/comments" className="card big-card">
+          </Link>}
+          {can(perms, 'CommentAutomations') && <Link href="/dashboard/comments" className="card big-card">
             <span className="item-ico mint"><IconComment /></span>
             <span className="grow">
               <b className="big-title">پاسخ کامنت</b>
               <span className="muted">جواب خودکار به کامنت‌های زیر پست‌ها و لایو.</span>
               <span className="badge badge-ok" style={{ marginTop: 8 }}>{cm.length ? `${faNum(active(cm))} فعال از ${faNum(cm.length)}` : 'هنوز چیزی نساخته‌ای'}</span>
             </span>
-          </Link>
+          </Link>}
+          {can(perms, 'UnansweredComments') && (
+            <Link href="/dashboard/unanswered" className="card big-card">
+              <span className="item-ico coral"><IconComment /></span>
+              <span className="grow">
+                <b className="big-title">کامنت‌های بی‌پاسخ</b>
+                <span className="muted">کامنت‌هایی که هنوز جوابی نگرفته‌اند؛ پست را انتخاب کن و جواب بده.</span>
+              </span>
+            </Link>
+          )}
+          {isOwner && (
+            <Link href="/dashboard/access" className="card big-card">
+              <span className="item-ico"><IconShield /></span>
+              <span className="grow">
+                <b className="big-title">دسترسی ادمین</b>
+                <span className="muted">به دیگران بدون دادن رمز، دسترسی مدیریت این پیج را بده.</span>
+              </span>
+            </Link>
+          )}
+        </section>
+      ) : isDelegate ? (
+        <section className="card" aria-label="بدون دسترسی">
+          <h3 style={{ marginBottom: 8 }}>هنوز به پیجی دسترسی نداری</h3>
+          <p className="muted">اگر مالک پیج دعوتت کرده، از «تنظیمات ← تیم و دسترسی‌ها» دعوت را بپذیر.</p>
         </section>
       ) : (
         <section className="card" aria-label="شروع">

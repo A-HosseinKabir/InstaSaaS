@@ -5,7 +5,7 @@ import { api } from '@/lib/api';
 import { useAccount } from '@/lib/account';
 import { faNum } from '@/lib/format';
 import type { ReportData } from '@/lib/types';
-import AccountHeader from '@/components/AccountHeader';
+import PageBar from '@/components/PageBar';
 import { IconComment, IconDm, IconUsers } from '@/components/icons';
 import { Empty, ErrorBox, PageHeader, Skeleton, useLoad } from '@/components/ui';
 
@@ -20,7 +20,7 @@ export default function ReportsPage() {
 
   return (
     <>
-      <AccountHeader />
+      <PageBar />
       <PageHeader title="گزارش‌ها" sub="خلاصهٔ کار ربات برای این پیج." />
       <div className="chips" role="group" aria-label="بازهٔ زمانی">
         {RANGES.map((r) => (

@@ -34,7 +34,7 @@ public static class MediaRules
                       : head.Length >= 3 && head[0] == 0xFF && head[1] == 0xD8 && head[2] == 0xFF;
 }
 
-[ApiController, Route("api/uploads"), Authorize(Policy = "AdminOrAbove")]
+[ApiController, Route("api/uploads"), Authorize(Policy = "AdminOrDelegate")]
 public class UploadsController : ControllerBase
 {
     private readonly AppDbContext _db;
@@ -102,7 +102,7 @@ public class UploadsController : ControllerBase
         });
     }
 
-    [Authorize(Policy = "AnyMember"), HttpGet("usage")]
+    [Authorize(Policy = "AnyOrDelegate"), HttpGet("usage")]
     public async Task<IActionResult> Usage(CancellationToken ct)
     {
         var used = await _db.MediaFiles.Where(m => m.TenantId == Tid).SumAsync(m => (long?)m.SizeBytes, ct) ?? 0;

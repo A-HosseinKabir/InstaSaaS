@@ -174,31 +174,45 @@ public class AutomationsController : ControllerBase
     private const int DefaultMaxAutomations = 3;     // used when the tenant has no plan yet (trial)
 
     private readonly AppDbContext _db;
-    public AutomationsController(AppDbContext db) => _db = db;
+    private readonly AccessGuard _guard;
+    public AutomationsController(AppDbContext db, AccessGuard guard) { _db = db; _guard = guard; }
+
+    // Delegates need the matching permission (direct vs comment automations) on the automation's page.
+    private async Task<bool> MayAsync(Guid accountId, TriggerType t, CancellationToken ct) =>
+        await _guard.HasAnyAsync(User, accountId, AccessGuard.ForTrigger(t), ct);
 
     private Guid Tid => Guid.Parse(User.FindFirst("tid")!.Value);
 
     // Tenant isolation comes from AppDbContext global query filters (InstagramAccount / Automation).
 
-    [Authorize(Policy = "AnyMember"), HttpGet]
+    [Authorize(Policy = "AnyOrDelegate"), HttpGet]
     public async Task<IActionResult> List([FromQuery] Guid? accountId, CancellationToken ct)
     {
         var q = _db.Automations.AsNoTracking().Include(a => a.Responses).AsQueryable();
         if (accountId is not null) q = q.Where(a => a.AccountId == accountId);
+        else if (AccessGuard.IsDelegate(User)) return Ok(Array.Empty<object>());
         var list = await q.OrderBy(a => a.Priority).ThenBy(a => a.Id).ToListAsync(ct);
+        if (AccessGuard.IsDelegate(User))
+        {
+            var perms = await _guard.PermsAsync(User, accountId!.Value, ct);
+            list = list.Where(a => (perms & AccessGuard.ForTrigger(a.TriggerType)) != 0).ToList();
+        }
         return Ok(list.Select(ToView));
     }
 
-    [Authorize(Policy = "AnyMember"), HttpGet("{id:guid}")]
+    [Authorize(Policy = "AnyOrDelegate"), HttpGet("{id:guid}")]
     public async Task<IActionResult> Get(Guid id, CancellationToken ct)
     {
         var a = await _db.Automations.AsNoTracking().Include(x => x.Responses).FirstOrDefaultAsync(x => x.Id == id, ct);
-        return a is null ? NotFound() : Ok(ToView(a));
+        if (a is null) return NotFound();
+        if (!await MayAsync(a.AccountId, a.TriggerType, ct)) return Forbid();
+        return Ok(ToView(a));
     }
 
-    [Authorize(Policy = "AdminOrAbove"), HttpPost]
+    [Authorize(Policy = "AdminOrDelegate"), HttpPost]
     public async Task<IActionResult> Create(AutomationDto dto, CancellationToken ct)
     {
+        if (!await MayAsync(dto.AccountId, dto.TriggerType, ct)) return Forbid();
         var errors = AutomationValidator.Validate(dto);
         if (errors.Count > 0) return BadRequest(new { errors });
         var mediaErrors = await MediaErrorsAsync(dto, ct);
@@ -224,9 +238,15 @@ public class AutomationsController : ControllerBase
     }
 
     // Full replace: the dashboard sends the whole automation including its responses.
-    [Authorize(Policy = "AdminOrAbove"), HttpPut("{id:guid}")]
+    [Authorize(Policy = "AdminOrDelegate"), HttpPut("{id:guid}")]
     public async Task<IActionResult> Update(Guid id, AutomationDto dto, CancellationToken ct)
     {
+        if (AccessGuard.IsDelegate(User))
+        {
+            var cur = await _db.Automations.AsNoTracking().Where(x => x.Id == id).Select(x => new { x.AccountId, x.TriggerType }).FirstOrDefaultAsync(ct);
+            if (cur is null) return NotFound();
+            if (!await MayAsync(cur.AccountId, cur.TriggerType, ct) || !await MayAsync(cur.AccountId, dto.TriggerType, ct) || dto.AccountId != cur.AccountId) return Forbid();
+        }
         var errors = AutomationValidator.Validate(dto);
         if (errors.Count > 0) return BadRequest(new { errors });
         var mediaErrors = await MediaErrorsAsync(dto, ct);
@@ -251,28 +271,31 @@ public class AutomationsController : ControllerBase
     }
 
     // Live check for the wizard: is any keyword already used by another active automation? (409 body of Create/Update has the same shape)
-    [Authorize(Policy = "AdminOrAbove"), HttpPost("conflicts")]
+    [Authorize(Policy = "AdminOrDelegate"), HttpPost("conflicts")]
     public async Task<IActionResult> CheckConflicts(AutomationDto dto, [FromQuery] Guid? id, CancellationToken ct)
     {
+        if (!await MayAsync(dto.AccountId, dto.TriggerType, ct)) return Forbid();
         var kws = KeywordMatcher.SplitKeywords(dto.Keywords ?? "").Distinct().ToList();
         return Ok(new { conflicts = await ConflictsAsync(dto, kws, id ?? Guid.Empty, ct), overlaps = await OverlapsAsync(dto, kws, id ?? Guid.Empty, ct) });
     }
 
-    [Authorize(Policy = "AdminOrAbove"), HttpPatch("{id:guid}/active")]
+    [Authorize(Policy = "AdminOrDelegate"), HttpPatch("{id:guid}/active")]
     public async Task<IActionResult> SetActive(Guid id, SetActiveDto dto, CancellationToken ct)
     {
         var a = await _db.Automations.FirstOrDefaultAsync(x => x.Id == id, ct);
         if (a is null) return NotFound();
+        if (!await MayAsync(a.AccountId, a.TriggerType, ct)) return Forbid();
         a.IsActive = dto.IsActive;
         await _db.SaveChangesAsync(ct);
         return NoContent();
     }
 
-    [Authorize(Policy = "AdminOrAbove"), HttpDelete("{id:guid}")]
+    [Authorize(Policy = "AdminOrDelegate"), HttpDelete("{id:guid}")]
     public async Task<IActionResult> Delete(Guid id, CancellationToken ct)
     {
         var a = await _db.Automations.FirstOrDefaultAsync(x => x.Id == id, ct);   // filter guarantees same tenant
         if (a is null) return NotFound();
+        if (!await MayAsync(a.AccountId, a.TriggerType, ct)) return Forbid();
         _db.Automations.Remove(a);                                                  // responses cascade
         await _db.SaveChangesAsync(ct);
         return NoContent();

@@ -16,6 +16,6 @@ export function eventLabel(t: string): string {
 }
 
 export const triggerLabel = (t: 'Comment' | 'Dm') => (t === 'Comment' ? 'کامنت زیر پست' : 'دایرکت');
-export const roleLabel = (r: string) => (r === 'Owner' ? 'مالک' : r === 'Admin' ? 'ادمین' : 'بیننده');
+export const roleLabel = (r: string) => (r === 'Owner' ? 'مالک' : r === 'Admin' ? 'ادمین' : r === 'Delegate' ? 'ادمین پیج' : 'بیننده');
 export const roleHelp = (r: string) =>
-  r === 'Admin' ? 'می‌تواند اتوماسیون بسازد و ویرایش کند' : r === 'Viewer' ? 'فقط می‌تواند ببیند' : 'دسترسی کامل، شامل پرداخت و تیم';
+  r === 'Admin' ? 'می‌تواند اتوماسیون بسازد و ویرایش کند' : r === 'Delegate' ? 'فقط به پیج و بخش‌هایی که مالک داده دسترسی دارد' : r === 'Viewer' ? 'فقط می‌تواند ببیند' : 'دسترسی کامل، شامل پرداخت و تیم';

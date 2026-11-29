@@ -11,7 +11,7 @@ import { IconBack, IconCard, IconInsta, IconLogout, IconUsers } from '@/componen
 import { ConfirmSheet, PageHeader, useLoad, useToast } from '@/components/ui';
 
 export default function SettingsPage() {
-  const { claims, logout, login } = useAuth();
+  const { claims, logout, login, isDelegate } = useAuth();
   const router = useRouter();
   const { toast } = useToast();
   const [out, setOut] = useState(false);
@@ -35,11 +35,13 @@ export default function SettingsPage() {
   return (
     <>
       <PageHeader title="تنظیمات" sub={claims ? `نقش شما در این حساب: ${roleLabel(claims.role)}` : undefined} />
-      <nav className="card menu-list" aria-label="بخش‌های تنظیمات">
+      {isDelegate
+        ? <nav className="card menu-list" aria-label="بخش‌های تنظیمات"><Link href="/dashboard/team" className="menu-item"><IconUsers /> <span className="grow">دعوت‌های من</span> <IconBack style={{ width: 18, height: 18, opacity: .4 }} /></Link></nav>
+        : <nav className="card menu-list" aria-label="بخش‌های تنظیمات">
         {items.map(({ href, label, Icon }) => (
           <Link key={href} href={href} className="menu-item"><Icon /> <span className="grow">{label}</span> <IconBack style={{ width: 18, height: 18, opacity: .4 }} /></Link>
         ))}
-      </nav>
+      </nav>}
 
       {tenants && tenants.length > 1 && (
         <section className="card">

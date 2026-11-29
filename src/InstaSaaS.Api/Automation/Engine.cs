@@ -20,12 +20,19 @@ public record IncomingEvent(
     string? MediaId = null,
     string? CommentId = null,    // for comments: needed for private_reply
     string? MediaProductType = null,   // comments: FEED / REELS / STORY / LIVE ... (as sent by the provider)
-    bool IsStoryReply = false);        // DMs: reply to a story (not detectable yet: payload shape unknown)
+    bool IsStoryReply = false,         // DMs: reply to / reaction on a story (message.reply_to.story)
+    string? MessageId = null,          // DMs: Instagram message id (mid), used to de-duplicate the inbox
+    string? AttachmentType = null,     // DMs: image | video | audio | file ... when the customer sent media
+    string? AttachmentUrl = null,
+    string? StoryUrl = null);          // DMs: preview of the story that was replied to (short-lived CDN link)
 
 public record FollowResult(Guid BoxAccountId, string CustomerId, bool IsFollowing);
 
 // Answer of an async BoxAPI action (event_type "action.list_posts" / "action.get_profile"); stored for the dashboard.
-public record ActionResultEvent(string ExternalEventId, Guid BoxAccountId, string Kind, bool Success, string? ResultJson, string? ErrorJson);
+public record ActionResultEvent(string ExternalEventId, Guid BoxAccountId, string Kind, bool Success, string? ResultJson, string? ErrorJson, string? RequestJson = null);
+
+// A message the page owner sent (echo): typed in the Instagram app or sent by us. Shown in the inbox thread.
+public record EchoEvent(string ExternalEventId, Guid BoxAccountId, string CustomerId, string? Text, string? AttachmentType, string? AttachmentUrl, string? MessageId);
 
 // A click on a postback button in a DM (BoxAPI event "messaging_postbacks"; data.postback.payload is what we put on the button).
 public record PostbackEvent(string ExternalEventId, Guid BoxAccountId, string SenderIgId, string Payload);
@@ -121,6 +128,7 @@ public class AutomationProcessor
 
     public async Task ProcessAsync(IncomingEvent ev, CancellationToken ct)
     {
+        if (ev.Type == TriggerType.Dm && string.IsNullOrWhiteSpace(ev.Text)) return;   // media-only message: stored in the inbox, nothing to match
         // No tenant in context here (background), so bypass the tenant filter on purpose and scope manually.
         var account = await _db.InstagramAccounts.IgnoreQueryFilters()
             .FirstOrDefaultAsync(a => a.BoxAccountId == ev.BoxAccountId && a.IsActive, ct);
@@ -339,6 +347,14 @@ public class EventWorker : BackgroundService
     private readonly ILogger<EventWorker> _log;
     public EventWorker(EventQueue q, IServiceScopeFactory s, ILogger<EventWorker> log) { _q = q; _scopes = s; _log = log; }
 
+    // The inbox is a side feature: a failure there must never stop the automation for the same message.
+    private async Task TryInbox(Func<Task> act)
+    {
+        try { await act(); }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex) { _log.LogError(ex, "Inbox recording failed"); }
+    }
+
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
         try
@@ -349,7 +365,17 @@ public class EventWorker : BackgroundService
                 {
                     using var scope = _scopes.CreateScope();
                     var sp = scope.ServiceProvider;
-                    if (item is IncomingEvent e) await sp.GetRequiredService<AutomationProcessor>().ProcessAsync(e, ct);
+                    if (item is IncomingEvent e)
+                    {
+                        if (e.Type == TriggerType.Dm) await TryInbox(() => sp.GetRequiredService<InboxService>().RecordInboundAsync(e, ct));
+                        else
+                        {
+                            await TryInbox(() => sp.GetRequiredService<InboxService>().NoteUsernameAsync(e.BoxAccountId, e.SenderIgId, e.SenderUsername, ct));
+                            await TryInbox(() => sp.GetRequiredService<CommentService>().RecordAsync(e, ct));   // for the "unanswered comments" screen
+                        }   // comments carry the commenter's @username
+                        await sp.GetRequiredService<AutomationProcessor>().ProcessAsync(e, ct);
+                    }
+                    else if (item is EchoEvent echo) await TryInbox(() => sp.GetRequiredService<InboxService>().RecordEchoAsync(echo, ct));
                     else if (item is FollowResult f) await sp.GetRequiredService<FollowGateService>().ResolveAsync(f, ct);
                     else if (item is ActionResultEvent ar) await sp.GetRequiredService<ActionResultService>().StoreAsync(ar, ct);
                     else if (item is PostbackEvent pb)
@@ -358,8 +384,11 @@ public class EventWorker : BackgroundService
                         {
                             var said = pb.Payload[ButtonPayloads.Say.Length..].Trim();
                             if (said.Length > 0)
-                                await sp.GetRequiredService<AutomationProcessor>().ProcessAsync(
-                                    new IncomingEvent(pb.ExternalEventId, pb.BoxAccountId, TriggerType.Dm, pb.SenderIgId, "", said), ct);
+                            {
+                                var ev = new IncomingEvent(pb.ExternalEventId, pb.BoxAccountId, TriggerType.Dm, pb.SenderIgId, "", said);
+                                await TryInbox(() => sp.GetRequiredService<InboxService>().RecordInboundAsync(ev, ct));
+                                await sp.GetRequiredService<AutomationProcessor>().ProcessAsync(ev, ct);
+                            }
                         }
                         else await sp.GetRequiredService<FollowGateService>().RetryAsync(pb, ct);
                     }
