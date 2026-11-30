@@ -33,6 +33,8 @@ public class AppDbContext : DbContext
     public DbSet<Conversation> Conversations => Set<Conversation>();
     public DbSet<InboxMessage> InboxMessages => Set<InboxMessage>();
     public DbSet<PageAccess> PageAccesses => Set<PageAccess>();
+    public DbSet<QueuedEvent> QueuedEvents => Set<QueuedEvent>();
+    public DbSet<PushDevice> PushDevices => Set<PushDevice>();
     public DbSet<CommentRecord> Comments => Set<CommentRecord>();
 
     protected override void OnModelCreating(ModelBuilder b)
@@ -84,6 +86,7 @@ public class AppDbContext : DbContext
             e.Property(x => x.FollowUpText).HasMaxLength(1000);
             e.Property(x => x.PostIds).HasMaxLength(2500);
             e.Property(x => x.PublicReplyText).HasMaxLength(1000);
+            e.Property(x => x.PublicReplyVariants).HasMaxLength(4000);
             e.Property(x => x.FollowNoticeText).HasMaxLength(1000);
             e.Property(x => x.FollowButtonText).HasMaxLength(40);
             e.HasOne(x => x.Account).WithMany(a => a.Automations).HasForeignKey(x => x.AccountId);
@@ -136,6 +139,21 @@ public class AppDbContext : DbContext
             e.HasIndex(x => new { x.ConversationId, x.CreatedAt });
             e.HasIndex(x => new { x.ConversationId, x.ExternalId }).IsUnique().HasFilter("[ExternalId] IS NOT NULL");
             e.HasQueryFilter(m => _tenant.TenantId == null || m.Conversation.Account.TenantId == _tenant.TenantId);
+        });
+        b.Entity<QueuedEvent>(e =>
+        {
+            e.Property(x => x.Kind).HasMaxLength(30);
+            e.Property(x => x.Error).HasMaxLength(500);
+            e.HasIndex(x => new { x.ProcessedAt, x.AvailableAt });
+            e.HasIndex(x => new { x.Kind, x.AccountId, x.ProcessedAt });
+        });
+        b.Entity<PushDevice>(e =>
+        {
+            e.Property(x => x.Endpoint).HasMaxLength(450);      // 450 chars = 900 bytes: the SQL Server index key limit
+            e.Property(x => x.P256dh).HasMaxLength(200);
+            e.Property(x => x.Auth).HasMaxLength(100);
+            e.HasIndex(x => x.Endpoint).IsUnique();
+            e.HasIndex(x => x.UserId);
         });
         b.Entity<PageAccess>(e =>
         {

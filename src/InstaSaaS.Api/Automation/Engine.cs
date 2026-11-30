@@ -1,6 +1,7 @@
 // Automation engine: normalized event, keyword matcher, processor, follow-gate, queue + worker.
 // Namespace is InstaSaaS.Engine (NOT ...Automation) so it can't clash with the Automation entity.
-using System.Threading.Channels;
+using System.Text.Json;
+using Microsoft.Extensions.Options;
 using InstaSaaS.Domain;
 using InstaSaaS.Infrastructure;
 using Microsoft.EntityFrameworkCore;
@@ -92,6 +93,25 @@ public static class KeywordMatcher
 
 public static class AutomationScope
 {
+    // All public reply texts of an automation: the main one plus the extra variants (stored as a JSON array).
+    public static List<string> PublicTexts(Automation a)
+    {
+        var all = new List<string>();
+        if (!string.IsNullOrWhiteSpace(a.PublicReplyText)) all.Add(a.PublicReplyText!.Trim());
+        if (!string.IsNullOrWhiteSpace(a.PublicReplyVariants))
+        {
+            try { all.AddRange((JsonSerializer.Deserialize<List<string>>(a.PublicReplyVariants) ?? new()).Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x.Trim())); }
+            catch (JsonException) { /* bad data: ignore the variants, the main text still works */ }
+        }
+        return all.Distinct().ToList();
+    }
+
+    public static string? PickPublicText(Automation a)
+    {
+        var all = PublicTexts(a);
+        return all.Count == 0 ? null : all[Random.Shared.Next(all.Count)];
+    }
+
     public static IEnumerable<string> SplitIds(string? ids) =>
         (ids ?? "").Split(new[] { ',', ';', ' ', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
@@ -123,8 +143,32 @@ public class AutomationProcessor
     private readonly FollowGateService _followGate;
     private readonly ILogger<AutomationProcessor> _log;
 
-    public AutomationProcessor(AppDbContext db, IInstagramGateway ig, FollowGateService followGate, ILogger<AutomationProcessor> log)
-    { _db = db; _ig = ig; _followGate = followGate; _log = log; }
+    private readonly IOptions<AntispamOptions>? _anti;       // null (tests) = reply immediately, no delay/variants queue
+
+    public AutomationProcessor(AppDbContext db, IInstagramGateway ig, FollowGateService followGate, ILogger<AutomationProcessor> log,
+        IOptions<AntispamOptions>? anti = null)
+    { _db = db; _ig = ig; _followGate = followGate; _log = log; _anti = anti; }
+
+    // Public replies look like spam when identical and instant: pick one of the variants and wait a random few seconds.
+    // The delayed reply goes through the durable queue (survives restarts) and is capped per hour/day when it is sent.
+    private async Task PublicReplyAsync(InstagramAccount account, Automation hit, string commentId, CancellationToken ct)
+    {
+        var text = AutomationScope.PickPublicText(hit);
+        if (text is null) return;
+        var o = _anti?.Value;
+        if (o is null || o.MaxDelaySeconds <= 0)
+        {
+            await _ig.ReplyToCommentAsync(account, commentId, text, ct);
+            return;
+        }
+        var lo = Math.Max(0, Math.Min(o.MinDelaySeconds, o.MaxDelaySeconds));
+        var delay = Random.Shared.Next(lo, o.MaxDelaySeconds + 1);
+        _db.QueuedEvents.Add(new QueuedEvent
+        {
+            Kind = "PublicReply", AccountId = account.Id, AvailableAt = DateTime.UtcNow.AddSeconds(delay),
+            Payload = JsonSerializer.Serialize(new PublicReplyJob(account.Id, commentId, text), EventQueue.Json),
+        });
+    }
 
     public async Task ProcessAsync(IncomingEvent ev, CancellationToken ct)
     {
@@ -178,7 +222,7 @@ public class AutomationProcessor
                 var wantDm = ev.Type == TriggerType.Dm || hit.ReplyChannel.HasFlag(ReplyChannel.Dm);
 
                 if (wantPublic && ev.CommentId is not null && !string.IsNullOrWhiteSpace(hit.PublicReplyText) && publicSent.Add(hit.PublicReplyText!))
-                    await _ig.ReplyToCommentAsync(account, ev.CommentId, hit.PublicReplyText!, ct);
+                    await PublicReplyAsync(account, hit, ev.CommentId, ct);
 
                 if (!wantDm) continue;
 
@@ -328,76 +372,6 @@ public class FollowGateService
             _db.Logs.Add(new LogEntry { AccountId = acc.Id, EventType = chk.EventType.ToString(), Status = "error", ErrorMessage = ex.Message });
             await _db.SaveChangesAsync(ct);
         }
-    }
-}
-
-// Work items: IncomingEvent (message/comment), FollowResult (async follow-status answer) or PostbackEvent (button click).
-// In-memory: items still queued are lost on restart (see "known limitations").
-public class EventQueue
-{
-    private readonly Channel<object> _ch = Channel.CreateBounded<object>(5000);
-    public bool TryEnqueue(object item) => _ch.Writer.TryWrite(item);
-    public IAsyncEnumerable<object> ReadAllAsync(CancellationToken ct) => _ch.Reader.ReadAllAsync(ct);
-}
-
-public class EventWorker : BackgroundService
-{
-    private readonly EventQueue _q;
-    private readonly IServiceScopeFactory _scopes;
-    private readonly ILogger<EventWorker> _log;
-    public EventWorker(EventQueue q, IServiceScopeFactory s, ILogger<EventWorker> log) { _q = q; _scopes = s; _log = log; }
-
-    // The inbox is a side feature: a failure there must never stop the automation for the same message.
-    private async Task TryInbox(Func<Task> act)
-    {
-        try { await act(); }
-        catch (OperationCanceledException) { throw; }
-        catch (Exception ex) { _log.LogError(ex, "Inbox recording failed"); }
-    }
-
-    protected override async Task ExecuteAsync(CancellationToken ct)
-    {
-        try
-        {
-            await foreach (var item in _q.ReadAllAsync(ct))
-            {
-                try
-                {
-                    using var scope = _scopes.CreateScope();
-                    var sp = scope.ServiceProvider;
-                    if (item is IncomingEvent e)
-                    {
-                        if (e.Type == TriggerType.Dm) await TryInbox(() => sp.GetRequiredService<InboxService>().RecordInboundAsync(e, ct));
-                        else
-                        {
-                            await TryInbox(() => sp.GetRequiredService<InboxService>().NoteUsernameAsync(e.BoxAccountId, e.SenderIgId, e.SenderUsername, ct));
-                            await TryInbox(() => sp.GetRequiredService<CommentService>().RecordAsync(e, ct));   // for the "unanswered comments" screen
-                        }   // comments carry the commenter's @username
-                        await sp.GetRequiredService<AutomationProcessor>().ProcessAsync(e, ct);
-                    }
-                    else if (item is EchoEvent echo) await TryInbox(() => sp.GetRequiredService<InboxService>().RecordEchoAsync(echo, ct));
-                    else if (item is FollowResult f) await sp.GetRequiredService<FollowGateService>().ResolveAsync(f, ct);
-                    else if (item is ActionResultEvent ar) await sp.GetRequiredService<ActionResultService>().StoreAsync(ar, ct);
-                    else if (item is PostbackEvent pb)
-                    {
-                        if (pb.Payload.StartsWith(ButtonPayloads.Say, StringComparison.Ordinal))
-                        {
-                            var said = pb.Payload[ButtonPayloads.Say.Length..].Trim();
-                            if (said.Length > 0)
-                            {
-                                var ev = new IncomingEvent(pb.ExternalEventId, pb.BoxAccountId, TriggerType.Dm, pb.SenderIgId, "", said);
-                                await TryInbox(() => sp.GetRequiredService<InboxService>().RecordInboundAsync(ev, ct));
-                                await sp.GetRequiredService<AutomationProcessor>().ProcessAsync(ev, ct);
-                            }
-                        }
-                        else await sp.GetRequiredService<FollowGateService>().RetryAsync(pb, ct);
-                    }
-                }
-                catch (OperationCanceledException) { throw; }
-                catch (Exception ex) { _log.LogError(ex, "Worker item failed"); }   // one bad item must not kill the loop
-            }
-        }
-        catch (OperationCanceledException) { /* shutting down */ }
     }
 }
 

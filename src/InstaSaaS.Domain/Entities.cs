@@ -139,6 +139,7 @@ public class Automation
     // --- comment automations: where to answer ---
     public ReplyChannel ReplyChannel { get; set; } = ReplyChannel.Dm;         // public comment reply, DM, or both
     public string? PublicReplyText { get; set; }                              // one text-only public reply
+    public string? PublicReplyVariants { get; set; }                          // JSON array of extra public reply texts; one of all texts is picked at random (anti-spam)
 
     // --- follow-gate (a separate step, applied before the DM messages) ---
     public bool RequireFollow { get; set; }
@@ -336,4 +337,30 @@ public class CommentRecord
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime? AnsweredAt { get; set; }
     public string? AnsweredBy { get; set; }                // automation | manual
+}
+
+// Durable work queue: webhook events (and delayed public replies) are written here BEFORE we answer BoxAPI, so a restart loses nothing.
+public class QueuedEvent
+{
+    public long Id { get; set; }
+    public string Kind { get; set; } = default!;           // IncomingEvent | EchoEvent | FollowResult | PostbackEvent | ActionResultEvent | PublicReply
+    public string Payload { get; set; } = default!;        // JSON
+    public Guid? AccountId { get; set; }                   // PublicReply only: used for the hourly/daily caps
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime AvailableAt { get; set; } = DateTime.UtcNow;   // in the future = delayed (anti-spam)
+    public DateTime? LockedUntil { get; set; }             // claimed by a worker until then
+    public int Attempts { get; set; }
+    public DateTime? ProcessedAt { get; set; }
+    public string? Error { get; set; }
+}
+
+// A browser/phone that asked for "new direct message" notifications (Web Push).
+public class PushDevice
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid UserId { get; set; }
+    public string Endpoint { get; set; } = default!;
+    public string P256dh { get; set; } = default!;
+    public string Auth { get; set; } = default!;
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }

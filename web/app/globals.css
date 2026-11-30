@@ -499,3 +499,5 @@ details.adv[open] { padding-bottom: 14px; }
 
 .story-ref { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; padding: 4px; border-radius: 10px; background: rgba(127,127,127,.14); }
 .story-ref img { width: 38px; height: 56px; object-fit: cover; border-radius: 8px; }
+
+.variant-row { display: flex; gap: 8px; align-items: flex-start; } .variant-row .textarea { flex: 1; }

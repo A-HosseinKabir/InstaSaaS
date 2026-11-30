@@ -7,6 +7,7 @@ import { api, errorText } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { roleLabel } from '@/lib/labels';
 import type { TenantRow } from '@/lib/types';
+import PushToggle from '@/components/PushToggle';
 import { IconBack, IconCard, IconInsta, IconLogout, IconUsers } from '@/components/icons';
 import { ConfirmSheet, PageHeader, useLoad, useToast } from '@/components/ui';
 
@@ -42,6 +43,8 @@ export default function SettingsPage() {
           <Link key={href} href={href} className="menu-item"><Icon /> <span className="grow">{label}</span> <IconBack style={{ width: 18, height: 18, opacity: .4 }} /></Link>
         ))}
       </nav>}
+
+      <PushToggle />
 
       {tenants && tenants.length > 1 && (
         <section className="card">

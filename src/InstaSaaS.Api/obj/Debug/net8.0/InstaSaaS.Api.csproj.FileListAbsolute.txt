@@ -316,4 +316,7 @@ C:\Users\Dell\Documents\GitHub\InstaSaaS\src\InstaSaaS.Api\obj\Debug\net8.0\refi
 C:\Users\Dell\Documents\GitHub\InstaSaaS\src\InstaSaaS.Api\obj\Debug\net8.0\InstaSaaS.Api.pdb
 C:\Users\Dell\Documents\GitHub\InstaSaaS\src\InstaSaaS.Api\obj\Debug\net8.0\InstaSaaS.Api.genruntimeconfig.cache
 C:\Users\Dell\Documents\GitHub\InstaSaaS\src\InstaSaaS.Api\obj\Debug\net8.0\ref\InstaSaaS.Api.dll
+C:\Users\Dell\Documents\GitHub\InstaSaaS\src\InstaSaaS.Api\bin\Debug\net8.0\Newtonsoft.Json.dll
+C:\Users\Dell\Documents\GitHub\InstaSaaS\src\InstaSaaS.Api\bin\Debug\net8.0\BouncyCastle.Crypto.dll
+C:\Users\Dell\Documents\GitHub\InstaSaaS\src\InstaSaaS.Api\bin\Debug\net8.0\WebPush.dll
 C:\Users\Dell\Documents\GitHub\InstaSaaS\src\InstaSaaS.Api\obj\Debug\net8.0\staticwebassets.upToDateCheck.txt

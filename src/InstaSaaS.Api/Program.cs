@@ -21,6 +21,8 @@ builder.Services.Configure<AuthOptions>(cfg.GetSection("Auth"));
 builder.Services.Configure<SmsIrOptions>(cfg.GetSection("SmsIr"));
 builder.Services.Configure<BoxApiOptions>(cfg.GetSection("BoxApi"));
 builder.Services.Configure<BoxApiWebhookOptions>(cfg.GetSection("BoxApiWebhook"));
+builder.Services.Configure<AntispamOptions>(cfg.GetSection("Antispam"));
+builder.Services.Configure<PushOptions>(cfg.GetSection("Push"));
 builder.Services.Configure<ZibalOptions>(cfg.GetSection("Zibal"));
 builder.Services.Configure<BillingOptions>(cfg.GetSection("Billing"));
 
@@ -53,6 +55,7 @@ builder.Services.AddScoped<IInstagramGateway>(sp => new InboxRecordingGateway(
     sp.GetRequiredService<BoxApiGateway>(), sp, sp.GetRequiredService<ILogger<InboxRecordingGateway>>()));
 builder.Services.AddScoped<InboxService>();
 builder.Services.AddScoped<CommentService>();
+builder.Services.AddScoped<PushService>();
 builder.Services.AddScoped<AccessGuard>();
 builder.Services.AddScoped<AutomationProcessor>();
 builder.Services.AddScoped<FollowGateService>();

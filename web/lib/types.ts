@@ -25,6 +25,7 @@ export interface AutomationDto {
   matchAll: boolean;
   replyChannel: ReplyChannel;
   publicReplyText: string | null;
+  publicReplyVariants?: string[];
   requireFollow: boolean;
   followNoticeText: string | null;
   followButtonText: string | null;

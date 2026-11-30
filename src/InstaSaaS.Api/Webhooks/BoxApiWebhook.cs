@@ -228,7 +228,12 @@ public class BoxApiWebhookController : ControllerBase
         if (unparsed) _log.LogWarning("Unparsed webhook payload: {Raw}", raw.Length > 2000 ? raw[..2000] : raw);
         else if (item is null) _log.LogInformation("Webhook ignored (event type '{Event}' not handled, echo, or missing fields).", BoxApiWebhookParser.PeekEventName(raw));
         else _log.LogInformation("Webhook accepted: {Type}", item.GetType().Name);
-        if (item is not null && !_queue.TryEnqueue(item)) _log.LogWarning("Event queue full, dropped an event");
+        if (item is not null)
+        {
+            // Saved to the database BEFORE we answer: if this fails BoxAPI gets a 500 and retries, so nothing is lost.
+            try { await _queue.EnqueueAsync(item, ct); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { _log.LogError(ex, "Could not persist webhook event"); return StatusCode(500); }
+        }
 
         return Ok();   // BoxAPI timeout is 5s with 3 retries, so always answer fast
     }

@@ -8,6 +8,9 @@ using Microsoft.EntityFrameworkCore;
 
 namespace InstaSaaS.Engine;
 
+// What a new customer message looks like to the push notification.
+public record InboxNotice(Guid AccountId, Guid ConversationId, string Title, string Body);
+
 public class InboxService
 {
     public const int ReplyWindowHours = 24;
@@ -61,13 +64,14 @@ public class InboxService
         return true;
     }
 
-    public async Task RecordInboundAsync(IncomingEvent ev, CancellationToken ct)
+    // Returns null when nothing new was stored (own message, unknown page, webhook retry).
+    public async Task<InboxNotice?> RecordInboundAsync(IncomingEvent ev, CancellationToken ct)
     {
         var (acc, conv, _) = await GetOrCreateAsync(ev.BoxAccountId, ev.SenderIgId, ev.SenderUsername, ct);
-        if (acc is null || conv is null) return;
-        if (ev.SenderIgId == acc.InstagramUserId) return;
+        if (acc is null || conv is null) return null;
+        if (ev.SenderIgId == acc.InstagramUserId) return null;
         var kind = KindOf(ev.AttachmentType);
-        await AddAsync(conv, new InboxMessage
+        var added = await AddAsync(conv, new InboxMessage
         {
             Direction = MessageDirection.In, Kind = ev.AttachmentUrl is null && kind != "text" ? "other" : kind,
             Text = string.IsNullOrWhiteSpace(ev.Text) ? null : ev.Text, MediaUrl = ev.AttachmentUrl,
@@ -75,6 +79,9 @@ public class InboxService
             ExternalId = ev.MessageId ?? ev.ExternalEventId, Source = "customer",
         }, ct);
         await _db.SaveChangesAsync(ct);
+        if (!added) return null;
+        var who = string.IsNullOrWhiteSpace(conv.Username) ? $"کاربر {ev.SenderIgId[^Math.Min(4, ev.SenderIgId.Length)..]}" : "@" + conv.Username;
+        return new InboxNotice(acc.Id, conv.Id, who, Preview(kind, ev.Text));
     }
 
     // Sent by the page owner from the Instagram app (or by us: those are skipped, see RecordOutboundAsync).

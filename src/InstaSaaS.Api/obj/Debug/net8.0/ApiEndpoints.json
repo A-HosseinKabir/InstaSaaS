@@ -712,6 +712,48 @@
     "ReturnTypes": []
   },
   {
+    "ContainingType": "InstaSaaS.Api.PushController",
+    "Method": "Key",
+    "RelativePath": "api/push/key",
+    "HttpMethod": "GET",
+    "IsController": true,
+    "Order": 0,
+    "Parameters": [],
+    "ReturnTypes": []
+  },
+  {
+    "ContainingType": "InstaSaaS.Api.PushController",
+    "Method": "Subscribe",
+    "RelativePath": "api/push/subscribe",
+    "HttpMethod": "POST",
+    "IsController": true,
+    "Order": 0,
+    "Parameters": [
+      {
+        "Name": "dto",
+        "Type": "InstaSaaS.Api.PushSubscribeDto",
+        "IsRequired": true
+      }
+    ],
+    "ReturnTypes": []
+  },
+  {
+    "ContainingType": "InstaSaaS.Api.PushController",
+    "Method": "Unsubscribe",
+    "RelativePath": "api/push/unsubscribe",
+    "HttpMethod": "POST",
+    "IsController": true,
+    "Order": 0,
+    "Parameters": [
+      {
+        "Name": "dto",
+        "Type": "InstaSaaS.Api.PushUnsubscribeDto",
+        "IsRequired": true
+      }
+    ],
+    "ReturnTypes": []
+  },
+  {
     "ContainingType": "InstaSaaS.Api.ReportsController",
     "Method": "Get",
     "RelativePath": "api/reports",

@@ -3,12 +3,20 @@
   "WorkspaceRootPath": "C:\\Users\\Dell\\Documents\\GitHub\\InstaSaaS\\",
   "Documents": [
     {
+      "AbsoluteMoniker": "D:0:0:{22222222-2222-2222-2222-222222222222}|src\\InstaSaaS.Api\\InstaSaaS.Api.csproj|c:\\users\\dell\\documents\\github\\instasaas\\src\\instasaas.api\\controllers\\accountscontroller.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
+      "RelativeMoniker": "D:0:0:{22222222-2222-2222-2222-222222222222}|src\\InstaSaaS.Api\\InstaSaaS.Api.csproj|solutionrelative:src\\instasaas.api\\controllers\\accountscontroller.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
+    },
+    {
       "AbsoluteMoniker": "D:0:0:{22222222-2222-2222-2222-222222222222}|src\\InstaSaaS.Api\\InstaSaaS.Api.csproj|c:\\users\\dell\\documents\\github\\instasaas\\src\\instasaas.api\\appsettings.development.json||{90A6B3A7-C1A3-4009-A288-E2FF89E96FA0}",
       "RelativeMoniker": "D:0:0:{22222222-2222-2222-2222-222222222222}|src\\InstaSaaS.Api\\InstaSaaS.Api.csproj|solutionrelative:src\\instasaas.api\\appsettings.development.json||{90A6B3A7-C1A3-4009-A288-E2FF89E96FA0}"
     },
     {
       "AbsoluteMoniker": "D:0:0:{22222222-2222-2222-2222-222222222222}|src\\InstaSaaS.Api\\InstaSaaS.Api.csproj|c:\\users\\dell\\documents\\github\\instasaas\\src\\instasaas.api\\appsettings.json||{90A6B3A7-C1A3-4009-A288-E2FF89E96FA0}",
       "RelativeMoniker": "D:0:0:{22222222-2222-2222-2222-222222222222}|src\\InstaSaaS.Api\\InstaSaaS.Api.csproj|solutionrelative:src\\instasaas.api\\appsettings.json||{90A6B3A7-C1A3-4009-A288-E2FF89E96FA0}"
+    },
+    {
+      "AbsoluteMoniker": "D:0:0:{22222222-2222-2222-2222-222222222222}|src\\InstaSaaS.Api\\InstaSaaS.Api.csproj|c:\\users\\dell\\documents\\github\\instasaas\\src\\instasaas.api\\controllers\\automationscontroller.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
+      "RelativeMoniker": "D:0:0:{22222222-2222-2222-2222-222222222222}|src\\InstaSaaS.Api\\InstaSaaS.Api.csproj|solutionrelative:src\\instasaas.api\\controllers\\automationscontroller.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
     },
     {
       "AbsoluteMoniker": "D:0:0:{22222222-2222-2222-2222-222222222222}|src\\InstaSaaS.Api\\InstaSaaS.Api.csproj|c:\\users\\dell\\documents\\github\\instasaas\\src\\instasaas.api\\billing\\billingservice.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
@@ -25,10 +33,6 @@
     {
       "AbsoluteMoniker": "D:0:0:{22222222-2222-2222-2222-222222222222}|src\\InstaSaaS.Api\\InstaSaaS.Api.csproj|c:\\users\\dell\\documents\\github\\instasaas\\src\\instasaas.api\\boxapi\\boxapiclient.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
       "RelativeMoniker": "D:0:0:{22222222-2222-2222-2222-222222222222}|src\\InstaSaaS.Api\\InstaSaaS.Api.csproj|solutionrelative:src\\instasaas.api\\boxapi\\boxapiclient.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
-    },
-    {
-      "AbsoluteMoniker": "D:0:0:{22222222-2222-2222-2222-222222222222}|src\\InstaSaaS.Api\\InstaSaaS.Api.csproj|c:\\users\\dell\\documents\\github\\instasaas\\src\\instasaas.api\\controllers\\accountscontroller.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
-      "RelativeMoniker": "D:0:0:{22222222-2222-2222-2222-222222222222}|src\\InstaSaaS.Api\\InstaSaaS.Api.csproj|solutionrelative:src\\instasaas.api\\controllers\\accountscontroller.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
     }
   ],
   "DocumentGroupContainers": [
@@ -38,25 +42,26 @@
       "DocumentGroups": [
         {
           "DockedWidth": 200,
-          "SelectedChildIndex": 6,
+          "SelectedChildIndex": 0,
           "Children": [
             {
               "$type": "Document",
-              "DocumentIndex": 6,
+              "DocumentIndex": 0,
               "Title": "AccountsController.cs",
               "DocumentMoniker": "C:\\Users\\Dell\\Documents\\GitHub\\InstaSaaS\\src\\InstaSaaS.Api\\Controllers\\AccountsController.cs",
               "RelativeDocumentMoniker": "src\\InstaSaaS.Api\\Controllers\\AccountsController.cs",
               "ToolTip": "C:\\Users\\Dell\\Documents\\GitHub\\InstaSaaS\\src\\InstaSaaS.Api\\Controllers\\AccountsController.cs",
               "RelativeToolTip": "src\\InstaSaaS.Api\\Controllers\\AccountsController.cs",
-              "ViewState": "AgIAABoAAAAAAAAAAAAiwB8AAAAIAAAAAAAAAA==",
+              "ViewState": "AgIAAGAAAAAAAAAAAAAwwIEAAAAaAAAAAAAAAA==",
               "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
               "WhenOpened": "2026-11-28T06:18:55.698Z",
               "IsPinned": true,
+              "EditorCaption": "",
               "OwnerCaption": "%2"
             },
             {
               "$type": "Document",
-              "DocumentIndex": 5,
+              "DocumentIndex": 7,
               "Title": "BoxApiClient.cs",
               "DocumentMoniker": "C:\\Users\\Dell\\Documents\\GitHub\\InstaSaaS\\src\\InstaSaaS.Api\\BoxApi\\BoxApiClient.cs",
               "RelativeDocumentMoniker": "src\\InstaSaaS.Api\\BoxApi\\BoxApiClient.cs",
@@ -70,13 +75,13 @@
             },
             {
               "$type": "Document",
-              "DocumentIndex": 1,
+              "DocumentIndex": 2,
               "Title": "appsettings.json",
               "DocumentMoniker": "C:\\Users\\Dell\\Documents\\GitHub\\InstaSaaS\\src\\InstaSaaS.Api\\appsettings.json",
               "RelativeDocumentMoniker": "src\\InstaSaaS.Api\\appsettings.json",
               "ToolTip": "C:\\Users\\Dell\\Documents\\GitHub\\InstaSaaS\\src\\InstaSaaS.Api\\appsettings.json",
               "RelativeToolTip": "src\\InstaSaaS.Api\\appsettings.json",
-              "ViewState": "AgIAAAUAAAAAAAAAAADwvw4AAAAQAAAAAAAAAA==",
+              "ViewState": "AgIAABwAAAAAAAAAAIAwwC8AAAAvAAAAAAAAAA==",
               "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.001642|",
               "WhenOpened": "2026-11-28T06:30:19.215Z",
               "IsPinned": true,
@@ -84,7 +89,7 @@
             },
             {
               "$type": "Document",
-              "DocumentIndex": 2,
+              "DocumentIndex": 4,
               "Title": "BillingService.cs",
               "DocumentMoniker": "C:\\Users\\Dell\\Documents\\GitHub\\InstaSaaS\\src\\InstaSaaS.Api\\Billing\\BillingService.cs",
               "RelativeDocumentMoniker": "src\\InstaSaaS.Api\\Billing\\BillingService.cs",
@@ -97,7 +102,7 @@
             },
             {
               "$type": "Document",
-              "DocumentIndex": 3,
+              "DocumentIndex": 5,
               "Title": "UploadsController.cs",
               "DocumentMoniker": "C:\\Users\\Dell\\Documents\\GitHub\\InstaSaaS\\src\\InstaSaaS.Api\\Controllers\\UploadsController.cs",
               "RelativeDocumentMoniker": "src\\InstaSaaS.Api\\Controllers\\UploadsController.cs",
@@ -110,7 +115,7 @@
             },
             {
               "$type": "Document",
-              "DocumentIndex": 4,
+              "DocumentIndex": 6,
               "Title": "Helpers.cs",
               "DocumentMoniker": "C:\\Users\\Dell\\Documents\\GitHub\\InstaSaaS\\tests\\InstaSaaS.Tests\\Helpers.cs",
               "RelativeDocumentMoniker": "tests\\InstaSaaS.Tests\\Helpers.cs",
@@ -123,16 +128,29 @@
             },
             {
               "$type": "Document",
-              "DocumentIndex": 0,
+              "DocumentIndex": 1,
               "Title": "appsettings.Development.json",
               "DocumentMoniker": "C:\\Users\\Dell\\Documents\\GitHub\\InstaSaaS\\src\\InstaSaaS.Api\\appsettings.Development.json",
               "RelativeDocumentMoniker": "src\\InstaSaaS.Api\\appsettings.Development.json",
               "ToolTip": "C:\\Users\\Dell\\Documents\\GitHub\\InstaSaaS\\src\\InstaSaaS.Api\\appsettings.Development.json",
               "RelativeToolTip": "src\\InstaSaaS.Api\\appsettings.Development.json",
-              "ViewState": "AgIAAAYAAAAAAAAAAAAAABAAAABUAAAAAAAAAA==",
+              "ViewState": "AgIAAAYAAAAAAAAAAAAAABAAAABWAAAAAAAAAA==",
               "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.001642|",
               "WhenOpened": "2026-11-28T10:12:16.373Z",
               "EditorCaption": "",
+              "OwnerCaption": "%2"
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 3,
+              "Title": "AutomationsController.cs",
+              "DocumentMoniker": "C:\\Users\\Dell\\Documents\\GitHub\\InstaSaaS\\src\\InstaSaaS.Api\\Controllers\\AutomationsController.cs",
+              "RelativeDocumentMoniker": "src\\InstaSaaS.Api\\Controllers\\AutomationsController.cs",
+              "ToolTip": "C:\\Users\\Dell\\Documents\\GitHub\\InstaSaaS\\src\\InstaSaaS.Api\\Controllers\\AutomationsController.cs",
+              "RelativeToolTip": "src\\InstaSaaS.Api\\Controllers\\AutomationsController.cs",
+              "ViewState": "AgIAADYBAAAAAAAAAAAUwD4BAACIAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
+              "WhenOpened": "2026-11-29T11:37:24.009Z",
               "OwnerCaption": "%2"
             }
           ]

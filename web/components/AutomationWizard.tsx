@@ -14,7 +14,7 @@ import type {
 } from '@/lib/types';
 import ChatPreview from './ChatPreview';
 import ConflictSheet, { OverlapSheet } from './ConflictSheet';
-import { IconBack, IconBulb, IconCheck, IconClose, IconComment, IconDm, IconPlus, Logo } from './icons';
+import { IconBack, IconBulb, IconCheck, IconClose, IconComment, IconDm, IconPlus, IconTrash, Logo } from './icons';
 import MessageBuilder from './MessageBuilder';
 import PostPicker from './PostPicker';
 import { ConfirmSheet, Notice, Spinner, Switch } from './ui';
@@ -33,6 +33,7 @@ interface Draft {
   matchType: MatchType;
   channel: ReplyChannel;
   publicReply: string;
+  variants: string[];                // extra public reply texts (random pick) so replies don't look copy-pasted
   requireFollow: boolean;
   followText: string;
   followButton: string;
@@ -51,7 +52,7 @@ const wantsPublic = (d: Draft) => d.trigger === 'Comment' && d.channel !== 'Dm';
 function initial(trigger: TriggerType, accountId: string): Draft {
   return {
     accountId, trigger, dmScope: 'AllMessages', commentScope: 'AllPosts', postIds: [], matchAll: false, mode: null, keywords: [], matchType: 'Contains',
-    channel: 'Dm', publicReply: '', requireFollow: false, followText: DEFAULT_FOLLOW_TEXT, followButton: DEFAULT_FOLLOW_BUTTON,
+    channel: 'Dm', publicReply: '', variants: [], requireFollow: false, followText: DEFAULT_FOLLOW_TEXT, followButton: DEFAULT_FOLLOW_BUTTON,
     responses: [], priority: 0, isActive: true,
   };
 }
@@ -106,7 +107,7 @@ export default function AutomationWizard({ id, type }: { id?: string; type?: Tri
           setD({
             accountId: a.accountId, trigger: a.triggerType, dmScope: a.dmScope, commentScope: a.commentScope, postIds: a.postIds ?? [],
             matchAll: a.matchAll, mode: a.matchAll ? 'all' : 'keywords', keywords: a.keywords.split(',').filter(Boolean), matchType: a.matchType,
-            channel: (a.replyChannel as string).includes(',') ? 'Comment, Dm' : a.replyChannel, publicReply: a.publicReplyText ?? '',
+            channel: (a.replyChannel as string).includes(',') ? 'Comment, Dm' : a.replyChannel, publicReply: a.publicReplyText ?? '', variants: a.publicReplyVariants ?? [],
             requireFollow: a.requireFollow || legacyGate, followText: a.followNoticeText ?? DEFAULT_FOLLOW_TEXT, followButton: a.followButtonText ?? DEFAULT_FOLLOW_BUTTON,
             responses: a.responses.map((r) => ({ ...r, requireFollow: false })), priority: a.priority, isActive: a.isActive,
           });
@@ -157,6 +158,7 @@ export default function AutomationWizard({ id, type }: { id?: string; type?: Tri
       dmScope: x.dmScope, commentScope: x.commentScope, postIds: x.commentScope === 'SpecificPosts' ? x.postIds : [],
       matchAll, replyChannel: x.trigger === 'Comment' ? x.channel : 'Dm',
       publicReplyText: wantsPublic(x) ? x.publicReply.trim() : null,
+      publicReplyVariants: wantsPublic(x) ? x.variants.map((v) => v.trim()).filter(Boolean) : [],
       requireFollow: dm && x.requireFollow,
       followNoticeText: dm && x.requireFollow ? x.followText.trim() : null,
       followButtonText: dm && x.requireFollow ? x.followButton.trim() : null,
@@ -416,6 +418,18 @@ export default function AutomationWizard({ id, type }: { id?: string; type?: Tri
                     {EMOJIS.map((e) => <button key={e} type="button" className="chip chip-btn" aria-label={`افزودن ${e}`} onClick={() => upd({ publicReply: d.publicReply + e })}>{e}</button>)}
                   </div>
                   <p className="hint">زیر کامنت فقط یک جواب متنی (با ایموجی) ممکن است؛ عکس، ویدیو و دکمه نمی‌شود.</p>
+
+                  {d.variants.map((v, i) => (
+                    <div key={i} className="variant-row">
+                      <textarea className="textarea" style={{ minHeight: 72 }} maxLength={500} aria-label={`متن جایگزین ${i + 1}`} placeholder="یک نسخهٔ دیگر از همین جواب…"
+                        value={v} onChange={(e) => upd({ variants: d.variants.map((x, j) => (j === i ? e.target.value : x)) })} />
+                      <button type="button" className="icon-btn" aria-label={`حذف متن جایگزین ${i + 1}`} onClick={() => upd({ variants: d.variants.filter((_, j) => j !== i) })}><IconTrash /></button>
+                    </div>
+                  ))}
+                  {d.variants.length < 4 && (
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => upd({ variants: [...d.variants, ''] })}><IconPlus style={{ width: 18, height: 18 }} /> افزودن متن جایگزین</button>
+                  )}
+                  <p className="hint">هر بار یکی از متن‌ها تصادفی انتخاب می‌شود و جواب با چند ثانیه تأخیر می‌رود. این کار از اسپم دیده شدن و محدود شدن پیج جلوگیری می‌کند.</p>
                 </div>
               )}
             </>

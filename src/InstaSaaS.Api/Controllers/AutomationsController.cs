@@ -18,13 +18,15 @@ public record AutomationDto(
     int Priority, int? FollowUpAfterHours, string? FollowUpText, bool IsActive, List<ResponseDto> Responses,
     DmScope DmScope = DmScope.AllMessages, CommentScope CommentScope = CommentScope.AllPosts, List<string>? PostIds = null,
     bool MatchAll = false, ReplyChannel ReplyChannel = ReplyChannel.Dm, string? PublicReplyText = null,
-    bool RequireFollow = false, string? FollowNoticeText = null, string? FollowButtonText = null);
+    bool RequireFollow = false, string? FollowNoticeText = null, string? FollowButtonText = null,
+    List<string>? PublicReplyVariants = null);          // extra public reply texts (random pick); at most MaxVariants
 
 public record AutomationView(
     Guid Id, Guid AccountId, TriggerType TriggerType, string Keywords, MatchType MatchType,
     int Priority, int? FollowUpAfterHours, string? FollowUpText, bool IsActive, List<ResponseDto> Responses,
     DmScope DmScope, CommentScope CommentScope, List<string> PostIds, bool MatchAll, ReplyChannel ReplyChannel,
-    string? PublicReplyText, bool RequireFollow, string? FollowNoticeText, string? FollowButtonText);
+    string? PublicReplyText, bool RequireFollow, string? FollowNoticeText, string? FollowButtonText,
+    List<string> PublicReplyVariants);
 
 public record SetActiveDto(bool IsActive);
 
@@ -44,7 +46,7 @@ public static class AutomationValidator
 {
     // Limits follow Instagram/Meta messaging limits as I know them; adjust if BoxAPI/Meta reject your content.
     public const int MaxKeywords = 20, MaxKeywordLen = 100, MaxResponses = 10;
-    public const int MaxTextLen = 1000, MaxButtons = 3, MaxButtonTitle = 20, MaxPosts = 50, MaxPublicReplyLen = 1000, MaxShowcaseCards = 10;
+    public const int MaxTextLen = 1000, MaxButtons = 3, MaxButtonTitle = 20, MaxPosts = 50, MaxPublicReplyLen = 1000, MaxShowcaseCards = 10, MaxVariants = 4;
     private static readonly JsonSerializerOptions J = new() { PropertyNameCaseInsensitive = true };
 
     public static List<string> Validate(AutomationDto d)
@@ -78,6 +80,8 @@ public static class AutomationValidator
             wantDm = d.ReplyChannel.HasFlag(ReplyChannel.Dm);
             if (wantPublic && string.IsNullOrWhiteSpace(d.PublicReplyText)) e.Add("متن پاسخ زیر کامنت را وارد کنید");
             if (d.PublicReplyText?.Length > MaxPublicReplyLen) e.Add($"پاسخ زیر کامنت حداکثر {MaxPublicReplyLen} کاراکتر");
+            if ((d.PublicReplyVariants?.Count ?? 0) > MaxVariants) e.Add($"حداکثر {MaxVariants} متن جایگزین برای پاسخ زیر کامنت مجاز است");
+            if (d.PublicReplyVariants?.Any(v => v?.Length > MaxPublicReplyLen) == true) e.Add($"هر متن جایگزین حداکثر {MaxPublicReplyLen} کاراکتر");
         }
         if (!wantDm) return e;                       // comment-only automation: no DM messages needed
 
@@ -316,6 +320,8 @@ public class AutomationsController : ControllerBase
         a.MatchAll = dto.MatchAll;
         a.ReplyChannel = dto.TriggerType == TriggerType.Comment ? dto.ReplyChannel : ReplyChannel.Dm;
         a.PublicReplyText = string.IsNullOrWhiteSpace(dto.PublicReplyText) ? null : dto.PublicReplyText.Trim();
+        var extras = (dto.PublicReplyVariants ?? new()).Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x.Trim()).Distinct().Take(MaxVariants).ToList();
+        a.PublicReplyVariants = dto.TriggerType == TriggerType.Comment && extras.Count > 0 ? System.Text.Json.JsonSerializer.Serialize(extras) : null;
         a.RequireFollow = dto.RequireFollow;
         a.FollowNoticeText = string.IsNullOrWhiteSpace(dto.FollowNoticeText) ? null : dto.FollowNoticeText.Trim();
         a.FollowButtonText = string.IsNullOrWhiteSpace(dto.FollowButtonText) ? null : dto.FollowButtonText.Trim();
@@ -328,7 +334,8 @@ public class AutomationsController : ControllerBase
         a.Id, a.AccountId, a.TriggerType, a.Keywords, a.MatchType, a.Priority, a.FollowUpAfterHours, a.FollowUpText, a.IsActive,
         a.Responses.OrderBy(r => r.SortOrder).Select(r => new ResponseDto(r.MessageType, r.Content, r.RequireFollow)).ToList(),
         a.DmScope, a.CommentScope, AutomationScope.SplitIds(a.PostIds).ToList(), a.MatchAll, a.ReplyChannel,
-        a.PublicReplyText, a.RequireFollow, a.FollowNoticeText, a.FollowButtonText);
+        a.PublicReplyText, a.RequireFollow, a.FollowNoticeText, a.FollowButtonText,
+        AutomationScope.PublicTexts(new Automation { PublicReplyVariants = a.PublicReplyVariants }));
 
     // Overlapping keywords are legal but ambiguous: lowest Priority wins. Warn instead of blocking.
     // Images / audio / video must be files uploaded through /api/uploads by THIS tenant (external links are not accepted).
@@ -453,7 +460,7 @@ public class ReportsController : ControllerBase
         var since = DateTime.UtcNow.AddDays(-Math.Clamp(days, 1, 365));
         var dm = await _db.Logs.CountAsync(l => l.AccountId == accountId && l.Status == "ok" && l.EventType == "Dm" && l.CreatedAt >= since, ct);
         var comment = await _db.Logs.CountAsync(l => l.AccountId == accountId && l.Status == "ok" && l.EventType == "Comment" && l.CreatedAt >= since, ct);
-        var gained = await _db.FollowChecks.CountAsync(c => c.AccountId == accountId && c.Converted && c.CreatedAt >= since, ct);
+        var gained = await _db.FollowChecks.Where(c => c.AccountId == accountId && c.Converted && c.CreatedAt >= since).Select(c => c.SenderIgId).Distinct().CountAsync(ct);   // people, not checks
         return Ok(new { days = Math.Clamp(days, 1, 365), dmReplies = dm, commentReplies = comment, followersGained = gained });
     }
 }
