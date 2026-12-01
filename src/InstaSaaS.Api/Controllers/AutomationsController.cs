@@ -320,7 +320,7 @@ public class AutomationsController : ControllerBase
         a.MatchAll = dto.MatchAll;
         a.ReplyChannel = dto.TriggerType == TriggerType.Comment ? dto.ReplyChannel : ReplyChannel.Dm;
         a.PublicReplyText = string.IsNullOrWhiteSpace(dto.PublicReplyText) ? null : dto.PublicReplyText.Trim();
-        var extras = (dto.PublicReplyVariants ?? new()).Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x.Trim()).Distinct().Take(MaxVariants).ToList();
+        var extras = (dto.PublicReplyVariants ?? new()).Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x.Trim()).Distinct().Take(AutomationValidator.MaxVariants).ToList();
         a.PublicReplyVariants = dto.TriggerType == TriggerType.Comment && extras.Count > 0 ? System.Text.Json.JsonSerializer.Serialize(extras) : null;
         a.RequireFollow = dto.RequireFollow;
         a.FollowNoticeText = string.IsNullOrWhiteSpace(dto.FollowNoticeText) ? null : dto.FollowNoticeText.Trim();

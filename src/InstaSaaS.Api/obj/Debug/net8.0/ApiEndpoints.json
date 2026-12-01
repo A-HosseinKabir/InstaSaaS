@@ -739,6 +739,16 @@
   },
   {
     "ContainingType": "InstaSaaS.Api.PushController",
+    "Method": "Test",
+    "RelativePath": "api/push/test",
+    "HttpMethod": "POST",
+    "IsController": true,
+    "Order": 0,
+    "Parameters": [],
+    "ReturnTypes": []
+  },
+  {
+    "ContainingType": "InstaSaaS.Api.PushController",
     "Method": "Unsubscribe",
     "RelativePath": "api/push/unsubscribe",
     "HttpMethod": "POST",
