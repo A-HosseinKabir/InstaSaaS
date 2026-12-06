@@ -33,9 +33,19 @@ public class AppDbContext : DbContext
     public DbSet<Conversation> Conversations => Set<Conversation>();
     public DbSet<InboxMessage> InboxMessages => Set<InboxMessage>();
     public DbSet<PageAccess> PageAccesses => Set<PageAccess>();
+    public DbSet<DiscountCode> DiscountCodes => Set<DiscountCode>();
+    public DbSet<TenantUsage> TenantUsages => Set<TenantUsage>();
+    public DbSet<AdminAudit> AdminAudits => Set<AdminAudit>();
     public DbSet<QueuedEvent> QueuedEvents => Set<QueuedEvent>();
     public DbSet<PushDevice> PushDevices => Set<PushDevice>();
     public DbSet<CommentRecord> Comments => Set<CommentRecord>();
+    public DbSet<AdminUser> AdminUsers => Set<AdminUser>();
+    public DbSet<SystemSetting> SystemSettings => Set<SystemSetting>();
+    public DbSet<SystemError> SystemErrors => Set<SystemError>();
+    public DbSet<Notification> Notifications => Set<Notification>();
+    public DbSet<NotificationRead> NotificationReads => Set<NotificationRead>();
+    public DbSet<SubscriptionEvent> SubscriptionEvents => Set<SubscriptionEvent>();
+    public DbSet<AuthLog> AuthLogs => Set<AuthLog>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -59,7 +69,7 @@ public class AppDbContext : DbContext
         b.Entity<TenantInvite>(e => { e.Property(x => x.Phone).HasMaxLength(20); e.HasIndex(x => new { x.TenantId, x.Phone }); e.HasIndex(x => x.Phone); });
         b.Entity<OtpCode>(e => { e.Property(x => x.Phone).HasMaxLength(20); e.Property(x => x.CodeHash).HasMaxLength(200); e.HasIndex(x => new { x.Phone, x.CreatedAt }); });
 
-        b.Entity<Plan>(e => e.Property(x => x.Name).HasMaxLength(100));
+        b.Entity<Plan>(e => { e.Property(x => x.Name).HasMaxLength(100); e.Property(x => x.Description).HasMaxLength(500); });
         b.Entity<Invoice>(e => e.HasIndex(x => x.TenantId));
         b.Entity<PaymentTransaction>(e =>
         {
@@ -140,6 +150,20 @@ public class AppDbContext : DbContext
             e.HasIndex(x => new { x.ConversationId, x.ExternalId }).IsUnique().HasFilter("[ExternalId] IS NOT NULL");
             e.HasQueryFilter(m => _tenant.TenantId == null || m.Conversation.Account.TenantId == _tenant.TenantId);
         });
+        b.Entity<AdminUser>(e => { e.HasKey(x => x.UserId); e.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade); });
+        b.Entity<SystemSetting>(e => { e.HasKey(x => x.Key); e.Property(x => x.Key).HasMaxLength(60); e.Property(x => x.Value).HasMaxLength(2000); });
+        b.Entity<SystemError>(e => { e.Property(x => x.Message).HasMaxLength(1500); e.HasIndex(x => x.CreatedAt); e.HasIndex(x => new { x.Kind, x.State }); });
+        b.Entity<Notification>(e => { e.Property(x => x.Title).HasMaxLength(150); e.Property(x => x.Body).HasMaxLength(2000); e.Property(x => x.Audience).HasMaxLength(10); e.HasIndex(x => x.CreatedAt); });
+        b.Entity<NotificationRead>(e => e.HasKey(x => new { x.NotificationId, x.UserId }));
+        b.Entity<SubscriptionEvent>(e => { e.Property(x => x.Action).HasMaxLength(20); e.Property(x => x.PlanName).HasMaxLength(60); e.Property(x => x.Source).HasMaxLength(10); e.Property(x => x.Note).HasMaxLength(300); e.Property(x => x.Reason).HasMaxLength(200); e.HasIndex(x => new { x.TenantId, x.CreatedAt }); });
+        b.Entity<User>().Property(x => x.Name).HasMaxLength(80);
+        b.Entity<AuthLog>(e => { e.Property(x => x.Phone).HasMaxLength(20); e.Property(x => x.Reason).HasMaxLength(100); e.Property(x => x.Ip).HasMaxLength(64); e.Property(x => x.UserAgent).HasMaxLength(300); e.HasIndex(x => x.CreatedAt); e.HasIndex(x => new { x.UserId, x.CreatedAt }); });
+        b.Entity<User>().Property(x => x.BlockReason).HasMaxLength(300);
+        b.Entity<AdminAudit>().Property(x => x.OldValue).HasMaxLength(1000);
+        b.Entity<AdminAudit>().Property(x => x.NewValue).HasMaxLength(1000);
+        b.Entity<DiscountCode>(e => { e.Property(x => x.Code).HasMaxLength(40); e.HasIndex(x => x.Code).IsUnique(); });
+        b.Entity<TenantUsage>(e => { e.HasKey(x => new { x.TenantId, x.Period }); e.Property(x => x.Period).HasMaxLength(6); });
+        b.Entity<AdminAudit>(e => { e.Property(x => x.Action).HasMaxLength(60); e.Property(x => x.Target).HasMaxLength(100); e.Property(x => x.Detail).HasMaxLength(2000); e.HasIndex(x => x.CreatedAt); });
         b.Entity<QueuedEvent>(e =>
         {
             e.Property(x => x.Kind).HasMaxLength(30);

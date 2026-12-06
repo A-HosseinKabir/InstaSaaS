@@ -19,8 +19,9 @@ public class AccountsController : ControllerBase
     private readonly IConfiguration _cfg;
     private readonly ILogger<AccountsController> _log;
     private readonly AccessGuard _guard;
-    public AccountsController(AppDbContext db, BoxApiClient box, IOptions<BoxApiOptions> opt, IConfiguration cfg, ILogger<AccountsController> log, AccessGuard guard)
-    { _db = db; _box = box; _opt = opt.Value; _cfg = cfg; _log = log; _guard = guard; }
+    private readonly InstaSaaS.Application.Billing.PlanLimitsService _limits;
+    public AccountsController(AppDbContext db, BoxApiClient box, IOptions<BoxApiOptions> opt, IConfiguration cfg, ILogger<AccountsController> log, AccessGuard guard, InstaSaaS.Application.Billing.PlanLimitsService limits)
+    { _db = db; _box = box; _opt = opt.Value; _cfg = cfg; _log = log; _guard = guard; _limits = limits; }
 
     private Guid Tid => Guid.Parse(User.FindFirst("tid")!.Value);
     private Guid Uid => Guid.Parse(User.FindFirst("sub")!.Value);
@@ -29,10 +30,10 @@ public class AccountsController : ControllerBase
     [Authorize(Policy = "AdminOrAbove"), HttpPost("connect")]
     public async Task<IActionResult> Connect(CancellationToken ct)
     {
-        var tenant = await _db.Tenants.Include(t => t.Plan).FirstAsync(t => t.Id == Tid, ct);
+        var limits = await _limits.ForTenantAsync(Tid, ct);
         var count = await _db.InstagramAccounts.CountAsync(a => a.TenantId == Tid, ct);
-        var max = tenant.Plan?.MaxInstagramAccounts ?? 1;
-        if (count >= max) return StatusCode(402, new { error = "سقف تعداد پیج‌های پلن شما پر شده است" });
+        var max = limits.MaxAccounts;
+        if (count >= max) return StatusCode(429, new { code = "plan_limit", error = "سقف تعداد پیج‌های پلن شما پر شده است" });
         if (string.IsNullOrWhiteSpace(_opt.InstagramOauthUrl)) return StatusCode(503, new { error = "اتصال پیج هنوز پیکربندی نشده است" });
 
         var s = new ConnectSession { TenantId = Tid, UserId = Uid };
@@ -58,6 +59,7 @@ public class AccountsController : ControllerBase
         catch (Exception ex) when (ex is BoxApiException or HttpRequestException)
         {
             _log.LogWarning(ex, "BoxAPI account lookup failed");
+            await (HttpContext.RequestServices.GetService<InstaSaaS.Application.Settings.ErrorSink>()?.ReportAsync(ErrorKind.Instagram, "connect: " + ex.Message) ?? Task.CompletedTask);
             return Redirect($"{front}/dashboard/accounts?status=error&reason=boxapi");
         }
         if (info is null) return Redirect($"{front}/dashboard/accounts?status=error&reason=not_found");

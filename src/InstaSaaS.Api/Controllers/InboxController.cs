@@ -1,4 +1,5 @@
 // Direct-message inbox. Reading is "ghost": nothing here ever tells Instagram that a message was seen.
+using InstaSaaS.Application.Billing;
 using InstaSaaS.Domain;
 using InstaSaaS.Engine;
 using InstaSaaS.Infrastructure;
@@ -13,7 +14,7 @@ public record InboxSendDto(string Type, string Content);
 public record InboxLabelsDto(List<string> Labels);
 public record InboxFlagsDto(bool? Starred, bool? Pinned);
 
-[ApiController, Route("api/inbox"), Authorize(Policy = "AnyOrDelegate")]
+[ApiController, Route("api/inbox"), Authorize(Policy = "AnyOrDelegate"), RequireFeature(PlanFeatures.Inbox)]
 public class InboxController : ControllerBase
 {
     public const int MaxText = 1000, PageSize = 50, MessagePage = 100;

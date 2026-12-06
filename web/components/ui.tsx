@@ -67,10 +67,10 @@ export function Sheet({
 }
 
 export function ConfirmSheet({
-  open, onClose, title, text, confirmLabel, danger, busy, onConfirm,
+  open, onClose, title, text, confirmLabel, danger, busy, onConfirm, children,
 }: {
   open: boolean; onClose: () => void; title: string; text: string; confirmLabel: string;
-  danger?: boolean; busy?: boolean; onConfirm: () => void;
+  danger?: boolean; busy?: boolean; onConfirm: () => void; children?: React.ReactNode;
 }) {
   return (
     <Sheet open={open} onClose={onClose} title={title}
@@ -83,6 +83,7 @@ export function ConfirmSheet({
         </div>
       }>
       <p className="muted">{text}</p>
+      {children}
     </Sheet>
   );
 }

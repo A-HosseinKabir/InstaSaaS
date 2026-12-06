@@ -232,7 +232,7 @@ public class BoxApiWebhookController : ControllerBase
         {
             // Saved to the database BEFORE we answer: if this fails BoxAPI gets a 500 and retries, so nothing is lost.
             try { await _queue.EnqueueAsync(item, ct); }
-            catch (Exception ex) when (ex is not OperationCanceledException) { _log.LogError(ex, "Could not persist webhook event"); return StatusCode(500); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { _log.LogError(ex, "Could not persist webhook event"); await (HttpContext.RequestServices.GetService<InstaSaaS.Application.Settings.ErrorSink>()?.ReportAsync(ErrorKind.Webhook, "persist failed: " + ex.Message) ?? Task.CompletedTask); return StatusCode(500); }
         }
 
         return Ok();   // BoxAPI timeout is 5s with 3 retries, so always answer fast

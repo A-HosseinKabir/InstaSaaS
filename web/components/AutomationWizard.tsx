@@ -251,7 +251,7 @@ export default function AutomationWizard({ id, type }: { id?: string; type?: Tri
           if (list?.length) { setConflict({ list, apply: () => void save(true), cancel: () => undefined }); return; }
         }
         setSaveErrs(e.errors.length ? e.errors : [e.message]);
-        if (e.status === 402) setLimitHit(true);
+        { const code = (e.data as { code?: string } | null)?.code; if (code === 'plan_limit' || code === 'feature_locked') setLimitHit(true); }
       } else setSaveErrs([errorText(e)]);
     } finally { setSaving(false); }
   }

@@ -72,7 +72,7 @@ public class UploadsController : ControllerBase
         if (!rule.Ext.Contains(ext)) return BadRequest(new { error = "فرمت فایل پشتیبانی نمی‌شود. فرمت‌های مجاز: " + string.Join("، ", rule.Ext) });
 
         var used = await _db.MediaFiles.Where(m => m.TenantId == Tid).SumAsync(m => (long?)m.SizeBytes, ct) ?? 0;
-        if (used + file.Length > _opt.TenantQuotaMb * 1024L * 1024) return StatusCode(402, new { error = "فضای ذخیره‌سازی شما پر شده است" });
+        if (used + file.Length > _opt.TenantQuotaMb * 1024L * 1024) return StatusCode(429, new { code = "plan_limit", error = "فضای ذخیره‌سازی شما پر شده است" });
 
         var dir = UploadOptions.ResolveDirectory(_opt.Directory, _env.ContentRootPath);
         Directory.CreateDirectory(dir);

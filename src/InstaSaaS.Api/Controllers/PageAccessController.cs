@@ -1,6 +1,7 @@
 // "Admin access" for one page: the owner gives another person (by phone) limited access without sharing any password.
 // The person gets a normal SMS invite, must accept it, and then sees ONLY this page and ONLY the permitted features.
 using InstaSaaS.Application.Auth;
+using InstaSaaS.Application.Billing;
 using InstaSaaS.Domain;
 using InstaSaaS.Infrastructure;
 using Microsoft.AspNetCore.Authorization;
@@ -12,7 +13,7 @@ namespace InstaSaaS.Api;
 
 public record PageAccessDto(string Name, string? Phone, List<string> Perms);
 
-[ApiController, Route("api/accounts/{accountId:guid}/access"), Authorize(Policy = "OwnerOnly")]
+[ApiController, Route("api/accounts/{accountId:guid}/access"), Authorize(Policy = "OwnerOnly"), RequireFeature(PlanFeatures.PageAccess)]
 public class PageAccessController : ControllerBase
 {
     private const int MaxMembers = 10, InviteValidDays = 7;
@@ -74,7 +75,7 @@ public class PageAccessController : ControllerBase
             {
                 var members = await _db.TenantMembers.CountAsync(m => m.TenantId == Tid, ct);
                 var pending = await _db.TenantInvites.CountAsync(i => i.TenantId == Tid && i.AcceptedAt == null && i.ExpiresAt > now, ct);
-                if (members + pending >= MaxMembers) return StatusCode(402, new { error = $"حداکثر {MaxMembers} عضو (به‌همراه دعوت‌های باز) مجاز است" });
+                if (members + pending >= MaxMembers) return StatusCode(429, new { code = "plan_limit", error = $"حداکثر {MaxMembers} عضو (به‌همراه دعوت‌های باز) مجاز است" });
                 inv = new TenantInvite { TenantId = Tid, Phone = phone };
                 _db.TenantInvites.Add(inv);
             }

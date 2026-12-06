@@ -55,6 +55,9 @@ builder.Services.AddScoped<IInstagramGateway>(sp => new InboxRecordingGateway(
     sp.GetRequiredService<BoxApiGateway>(), sp, sp.GetRequiredService<ILogger<InboxRecordingGateway>>()));
 builder.Services.AddScoped<InboxService>();
 builder.Services.AddScoped<CommentService>();
+builder.Services.AddScoped<PlanLimitsService>();
+builder.Services.AddSingleton<InstaSaaS.Application.Settings.SystemSettingsService>();
+builder.Services.AddSingleton<InstaSaaS.Application.Settings.ErrorSink>();
 builder.Services.AddScoped<PushService>();
 builder.Services.AddScoped<AccessGuard>();
 builder.Services.AddScoped<AutomationProcessor>();
@@ -151,6 +154,7 @@ if (cfg.GetValue("Database:SeedPlans", true))       // inserts default plans onl
 
 if (cfg.GetValue<bool>("Proxy:TrustForwardedHeaders")) app.UseForwardedHeaders();
 app.UseMiddleware<ErrorMiddleware>();
+app.UseMiddleware<MaintenanceMiddleware>();
 if (app.Environment.IsDevelopment()) { app.UseSwagger(); app.UseSwaggerUI(); }   // /swagger (dev only)
 app.UseCors();
 {   // user uploads (images / audio / video) are served from here; BoxAPI/Instagram fetch them by this public URL

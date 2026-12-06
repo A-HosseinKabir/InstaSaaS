@@ -11,11 +11,15 @@ public enum DmScope { AllMessages = 1, StoryReplyOnly = 2 }
 public enum CommentScope { AllPosts = 1, SpecificPosts = 2, Live = 3 }
 [Flags] public enum ReplyChannel { Comment = 1, Dm = 2 }
 public enum InvoiceStatus { Pending = 0, Paid = 1, Failed = 2 }
-public enum TicketStatus { Open = 0, Answered = 1, Closed = 2 }
+public enum TicketStatus { Open = 0, Answered = 1, Closed = 2, InReview = 3 }
 
 public class User
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public string? BlockReason { get; set; }                // why the admin blocked this account (shown to staff only)
+    public bool IsBlocked { get; set; }                     // set by the admin ("blocked" / "disabled" are the same switch): login and every request are refused
+    public string? Name { get; set; }                       // optional display name, edited by the admin
+    public DateTime? LastActiveAt { get; set; }             // last login / authenticated activity (updated at most every few minutes)
     public string Phone { get; set; } = default!;          // normalized 09xxxxxxxxx
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public ICollection<TenantMember> Memberships { get; set; } = new List<TenantMember>();
@@ -31,6 +35,7 @@ public class Tenant
     public Plan? Plan { get; set; }
     public SubscriptionStatus SubscriptionStatus { get; set; } = SubscriptionStatus.Trial;
     public DateTime? ExpireDate { get; set; }
+    public string? PlanSnapshot { get; set; }               // plan terms frozen at the last purchase/grant (JSON); limits come from here, not from later plan edits
     public ICollection<TenantMember> Members { get; set; } = new List<TenantMember>();
     public ICollection<InstagramAccount> Accounts { get; set; } = new List<InstagramAccount>();
 }
@@ -75,8 +80,58 @@ public class Plan
     public long PriceRial { get; set; }
     public int DurationDays { get; set; }
     public int MaxInstagramAccounts { get; set; }
-    public int MaxAutomations { get; set; }
+    public int MaxAutomations { get; set; }                // ACTIVE automations allowed at the same time
+    public int MaxTeamMembers { get; set; } = 10;          // members + pending invites a tenant may have (page delegates are not counted)
     public bool IsActive { get; set; } = true;
+    public string? Description { get; set; }
+    public int? MaxRepliesPerMonth { get; set; }           // automatic replies per calendar month (UTC); null = unlimited
+    public PlanFeatures Features { get; set; } = PlanFeatures.All;
+    public int DiscountPercent { get; set; }               // 0-100, applied to PriceRial
+    public DateTime? DiscountEndsAt { get; set; }          // null = no end date
+    public bool IsTrialPlan { get; set; }                  // its limits apply to tenants on the free trial / without a plan (only one plan has this)
+    public bool IsPublic { get; set; } = true;             // false = hidden from the pricing page, only the super admin can assign it
+    public int SortOrder { get; set; }
+}
+
+// Features a plan can switch on or off.
+[Flags] public enum PlanFeatures { None = 0, Inbox = 1, UnansweredComments = 2, PageAccess = 4, FollowGate = 8, StoryReply = 16, Showcase = 32, All = 63 }
+
+// Coupon code typed at checkout. Either Percent or AmountRial (fixed) is used; applied after the plan's own discount.
+public class DiscountCode
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Code { get; set; } = default!;           // stored upper-case
+    public int Percent { get; set; }
+    public long AmountRial { get; set; }
+    public int? MaxUses { get; set; }
+    public int UsedCount { get; set; }                     // counted when the payment succeeds
+    public DateTime? ExpiresAt { get; set; }
+    public Guid? PlanId { get; set; }                      // null = valid for every plan
+    public int? MaxUsesPerTenant { get; set; }             // null = no per-customer limit (counted on paid invoices)
+    public long MinAmountRial { get; set; }                // minimum price after the plan discount; 0 = no minimum
+    public bool IsActive { get; set; } = true;
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+
+// Automatic replies sent by a tenant in one month ("yyyyMM"), for the plan's reply limit.
+public class TenantUsage
+{
+    public Guid TenantId { get; set; }
+    public string Period { get; set; } = default!;
+    public int Replies { get; set; }
+}
+
+// What the super admin did (who, what, to whom).
+public class AdminAudit
+{
+    public long Id { get; set; }
+    public Guid AdminUserId { get; set; }
+    public string Action { get; set; } = default!;
+    public string Target { get; set; } = "";
+    public string? Detail { get; set; }
+    public string? OldValue { get; set; }
+    public string? NewValue { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
 
 public class Invoice
@@ -84,7 +139,11 @@ public class Invoice
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid TenantId { get; set; }
     public Guid PlanId { get; set; }
-    public long AmountRial { get; set; }
+    public long AmountRial { get; set; }                   // what the customer pays (after discounts)
+    public long OriginalAmountRial { get; set; }           // plan price before any discount
+    public long DiscountRial { get; set; }
+    public Guid? DiscountCodeId { get; set; }
+    public string? PlanSnapshot { get; set; }              // JSON of the plan (name, price, days, limits, features) as it was at purchase
     public InvoiceStatus Status { get; set; } = InvoiceStatus.Pending;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public ICollection<PaymentTransaction> Transactions { get; set; } = new List<PaymentTransaction>();
@@ -97,6 +156,7 @@ public class PaymentTransaction
     public string Gateway { get; set; } = default!;
     public string? Authority { get; set; }                 // gateway trackId
     public string? RefId { get; set; }                     // gateway reference after verify
+    public string? Response { get; set; }                  // raw JSON of the last gateway answer (verify), for the admin's transaction details
     public bool Success { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
@@ -113,6 +173,8 @@ public class InstagramAccount
     public bool IsActive { get; set; } = true;
     public DateTime? ExpiresAt { get; set; }               // after expiry the user must log in again
     public string? ProfilePhotoUrl { get; set; }           // from BoxAPI's account list ("profile_photo")
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;   // when the page was connected
+    public bool AutomationPaused { get; set; }             // admin switch: no automatic reply is sent for this page (messages are still stored)
     public bool SendSeen { get; set; }                     // inbox: false = "ghost mode" (default): opening a thread never marks it seen in Instagram
     public ICollection<Automation> Automations { get; set; } = new List<Automation>();
 }
@@ -129,6 +191,7 @@ public class Automation
     public int? FollowUpAfterHours { get; set; }           // null = no follow-up
     public string? FollowUpText { get; set; }
     public bool IsActive { get; set; } = true;
+    public bool AdminPaused { get; set; }                  // admin switch for this single automation (the owner cannot undo it)
 
     // --- trigger scope ---
     public DmScope DmScope { get; set; } = DmScope.AllMessages;               // DM: every message, or only replies to a story
@@ -348,6 +411,7 @@ public class QueuedEvent
     public Guid? AccountId { get; set; }                   // PublicReply only: used for the hourly/daily caps
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime AvailableAt { get; set; } = DateTime.UtcNow;   // in the future = delayed (anti-spam)
+    public DateTime? LastAttemptAt { get; set; }
     public DateTime? LockedUntil { get; set; }             // claimed by a worker until then
     public int Attempts { get; set; }
     public DateTime? ProcessedAt { get; set; }
@@ -362,5 +426,91 @@ public class PushDevice
     public string Endpoint { get; set; } = default!;
     public string P256dh { get; set; } = default!;
     public string Auth { get; set; } = default!;
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+
+
+// ---------- admin panel: roles, settings, errors, notifications, subscription history ----------
+public enum AdminRole { SuperAdmin = 1, Support = 2 }
+
+// Staff besides the phones listed in config "SuperAdmin:Phones" (those are always super admins).
+public class AdminUser
+{
+    public Guid UserId { get; set; }
+    public User User { get; set; } = default!;
+    public AdminRole Role { get; set; } = AdminRole.Support;
+    public bool IsActive { get; set; } = true;
+    public Guid? CreatedBy { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+
+// Key/value system settings edited in the admin panel (no code change / redeploy).
+public class SystemSetting
+{
+    public string Key { get; set; } = default!;
+    public string? Value { get; set; }
+    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+}
+
+// Errors worth looking at (a simple built-in log, not a monitoring system).
+public enum ErrorKind { Send = 1, Instagram = 2, Payment = 3, Webhook = 4, Sms = 5, Processing = 6 }
+public enum ErrorState { New = 0, Reviewed = 1 }
+public class SystemError
+{
+    public long Id { get; set; }
+    public ErrorKind Kind { get; set; }
+    public string Message { get; set; } = default!;
+    public Guid? UserId { get; set; }
+    public Guid? AccountId { get; set; }
+    public ErrorState State { get; set; } = ErrorState.New;
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+
+// In-app announcement from the admin. Audience: all | active (paid subscription) | nosub | user.
+public class Notification
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Title { get; set; } = default!;
+    public string Body { get; set; } = default!;
+    public string Audience { get; set; } = "all";
+    public Guid? TargetUserId { get; set; }
+    public Guid? CreatedBy { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+public class NotificationRead
+{
+    public Guid NotificationId { get; set; }
+    public Guid UserId { get; set; }
+    public DateTime ReadAt { get; set; } = DateTime.UtcNow;
+}
+
+// Every subscription start/extension/cancel (payment or admin), for the user's history.
+public class SubscriptionEvent
+{
+    public long Id { get; set; }
+    public Guid TenantId { get; set; }
+    public Guid? PlanId { get; set; }
+    public string PlanName { get; set; } = "";
+    public string Action { get; set; } = default!;         // purchase | admin_grant | admin_extend | admin_revoke
+    public int? Days { get; set; }
+    public DateTime? ExpireAfter { get; set; }
+    public DateTime StartedAt { get; set; } = DateTime.UtcNow;   // "start date" of the period this event created
+    public string Source { get; set; } = "";               // payment | admin
+    public string? Note { get; set; }
+    public Guid? AdminUserId { get; set; }                 // who did it (admin actions only)
+    public string? Reason { get; set; }                    // why (admin actions only)
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+
+// Every OTP verification attempt (success or failure), for the admin's login history.
+public class AuthLog
+{
+    public long Id { get; set; }
+    public Guid? UserId { get; set; }
+    public string Phone { get; set; } = "";
+    public bool Success { get; set; }
+    public string? Reason { get; set; }
+    public string? Ip { get; set; }
+    public string? UserAgent { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }

@@ -144,10 +144,11 @@ public class AutomationProcessor
     private readonly ILogger<AutomationProcessor> _log;
 
     private readonly IOptions<AntispamOptions>? _anti;       // null (tests) = reply immediately, no delay/variants queue
+    private readonly InstaSaaS.Application.Settings.SystemSettingsService? _settings;   // null (tests) = no emergency stop
 
     public AutomationProcessor(AppDbContext db, IInstagramGateway ig, FollowGateService followGate, ILogger<AutomationProcessor> log,
-        IOptions<AntispamOptions>? anti = null)
-    { _db = db; _ig = ig; _followGate = followGate; _log = log; _anti = anti; }
+        IOptions<AntispamOptions>? anti = null, InstaSaaS.Application.Settings.SystemSettingsService? settings = null)
+    { _db = db; _ig = ig; _followGate = followGate; _log = log; _anti = anti; _settings = settings; }
 
     // Public replies look like spam when identical and instant: pick one of the variants and wait a random few seconds.
     // The delayed reply goes through the durable queue (survives restarts) and is capped per hour/day when it is sent.
@@ -189,6 +190,14 @@ public class AutomationProcessor
             // Never answer our own messages (loop protection)
             if (ev.SenderIgId == account.InstagramUserId) return;
 
+            // Emergency stop from the admin panel: nothing is sent automatically (the message itself is still stored in the inbox).
+            if (_settings is not null && (await _settings.GetAsync(ct)).EmergencyStop)
+            { await LogAsync(account.Id, ev.Type, "skipped", "emergency stop", ct); return; }
+
+            // Paused by the admin for this page only.
+            if (account.AutomationPaused)
+            { await LogAsync(account.Id, ev.Type, "skipped", "page paused by admin", ct); return; }
+
             // Any DM from this user counts as a reply and cancels pending follow-ups.
             // Must run BEFORE matching, so a follow-up created by this same DM is not cancelled.
             if (ev.Type == TriggerType.Dm)
@@ -197,13 +206,19 @@ public class AutomationProcessor
                     .ExecuteUpdateAsync(s => s.SetProperty(p => p.Replied, true), ct);
 
             // Subscription gate
-            var tenant = await _db.Tenants.FirstAsync(t => t.Id == account.TenantId, ct);
+            var tenant = await _db.Tenants.Include(t => t.Plan).FirstAsync(t => t.Id == account.TenantId, ct);
             if (!SubscriptionRules.IsActive(tenant, DateTime.UtcNow))
             { await LogAsync(account.Id, ev.Type, "skipped", "subscription inactive", ct); return; }
 
+            // Monthly smart-reply cap of the plan (null = unlimited). One handled event = one reply.
+            var limitSvc = new InstaSaaS.Application.Billing.PlanLimitsService(_db);
+            var limits = await limitSvc.ForAsync(tenant, ct);
+            if (limits.MaxRepliesPerMonth is int cap && await limitSvc.RepliesThisMonthAsync(tenant.Id, ct) >= cap)
+            { await LogAsync(account.Id, ev.Type, "skipped", "monthly reply limit", ct); return; }
+
             var candidates = await _db.Automations.IgnoreQueryFilters()
                 .Include(a => a.Responses)
-                .Where(a => a.AccountId == account.Id && a.IsActive && a.TriggerType == ev.Type)
+                .Where(a => a.AccountId == account.Id && a.IsActive && !a.AdminPaused && a.TriggerType == ev.Type)
                 .OrderBy(a => a.Priority).ThenBy(a => a.Id)
                 .ToListAsync(ct);
 
@@ -259,6 +274,7 @@ public class AutomationProcessor
             }
             await _db.SaveChangesAsync(ct);
             await LogAsync(account.Id, ev.Type, "ok", null, ct);
+            await InstaSaaS.Application.Billing.PlanLimitsService.AddReplyAsync(_db, tenant.Id, ct);
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
@@ -271,6 +287,7 @@ public class AutomationProcessor
     private async Task LogAsync(Guid accountId, TriggerType t, string status, string? err, CancellationToken ct)
     {
         _db.Logs.Add(new LogEntry { AccountId = accountId, EventType = t.ToString(), Status = status, ErrorMessage = err });
+        if (status == "error") InstaSaaS.Application.Settings.ErrorSink.Add(_db, ErrorKind.Send, err ?? "send failed", accountId: accountId);
         await _db.SaveChangesAsync(ct);
     }
 }
@@ -369,6 +386,7 @@ public class FollowGateService
         catch (Exception ex)
         {
             _log.LogError(ex, "Resume after follow check failed");
+            InstaSaaS.Application.Settings.ErrorSink.Add(_db, ErrorKind.Send, "follow-gate resume: " + ex.Message, accountId: acc.Id);
             _db.Logs.Add(new LogEntry { AccountId = acc.Id, EventType = chk.EventType.ToString(), Status = "error", ErrorMessage = ex.Message });
             await _db.SaveChangesAsync(ct);
         }

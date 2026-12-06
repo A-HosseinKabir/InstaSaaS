@@ -27,12 +27,20 @@ public static class MembershipValidator
         {
             e.AbsoluteExpirationRelativeToNow = TimeSpan.FromSeconds(30);
             var db = sp.GetRequiredService<AppDbContext>();
-            var r = await db.TenantMembers.AsNoTracking().Where(x => x.TenantId == tid && x.UserId == uid)
+            var r = await db.TenantMembers.AsNoTracking().Where(x => x.TenantId == tid && x.UserId == uid && !x.User.IsBlocked)
                 .Select(x => (int?)x.Role).FirstOrDefaultAsync();
             return r ?? -1;                                           // -1 = not a member (anymore)
         });
 
         if (role == -1) { ctx.Fail("membership revoked"); return; }
+
+        // "Last activity" for the admin panel: at most one write per user every 5 minutes.
+        if (cache.TryGetValue($"la:{uid}", out _) == false)
+        {
+            cache.Set($"la:{uid}", true, TimeSpan.FromMinutes(5));
+            try { var now = DateTime.UtcNow; await sp.GetRequiredService<AppDbContext>().Users.Where(x => x.Id == uid).ExecuteUpdateAsync(s => s.SetProperty(x => x.LastActiveAt, now)); }
+            catch { /* best effort */ }
+        }
 
         // Trust the DB role, not the (possibly stale) role inside the token.
         var id = (ClaimsIdentity)p.Identity!;
@@ -49,7 +57,6 @@ public record RenameDto(string Name);
 [ApiController, Route("api/team"), Authorize]
 public class TeamController : ControllerBase
 {
-    private const int MaxMembers = 10;          // default; move it into Plan if you want it per-plan
     private const int InviteValidDays = 7;
 
     private readonly AppDbContext _db;
@@ -155,9 +162,10 @@ public class TeamController : ControllerBase
         var inv = await _db.TenantInvites.FirstOrDefaultAsync(i => i.TenantId == Tid && i.Phone == phone && i.AcceptedAt == null, ct);
         if (inv is null)
         {
-            var members = await _db.TenantMembers.CountAsync(m => m.TenantId == Tid, ct);
-            var pending = await _db.TenantInvites.CountAsync(i => i.TenantId == Tid && i.AcceptedAt == null && i.ExpiresAt > now, ct);
-            if (members + pending >= MaxMembers) return StatusCode(402, new { error = $"حداکثر {MaxMembers} عضو (به‌همراه دعوت‌های باز) مجاز است" });
+            var maxMembers = (await new InstaSaaS.Application.Billing.PlanLimitsService(_db).ForTenantAsync(Tid, ct)).MaxTeamMembers;
+            var members = await _db.TenantMembers.CountAsync(m => m.TenantId == Tid && m.Role != TenantRole.Delegate, ct);
+            var pending = await _db.TenantInvites.CountAsync(i => i.TenantId == Tid && i.AcceptedAt == null && i.ExpiresAt > now && i.Role != TenantRole.Delegate, ct);
+            if (dto.Role != TenantRole.Delegate && members + pending >= maxMembers) return StatusCode(429, new { code = "plan_limit", error = $"پلن شما حداکثر {maxMembers} عضو (به‌همراه دعوت‌های باز) را مجاز می‌داند. برای افزایش، پلن را ارتقا بده." });
             inv = new TenantInvite { TenantId = Tid, Phone = phone };
             _db.TenantInvites.Add(inv);
         }
@@ -209,7 +217,8 @@ public class TeamController : ControllerBase
         var existing = await _db.TenantMembers.FirstOrDefaultAsync(m => m.TenantId == inv.TenantId && m.UserId == Uid, ct);
         if (existing is null)
         {
-            if (await _db.TenantMembers.CountAsync(m => m.TenantId == inv.TenantId, ct) >= MaxMembers)
+            var cap = (await new InstaSaaS.Application.Billing.PlanLimitsService(_db).ForTenantAsync(inv.TenantId, ct)).MaxTeamMembers;
+            if (inv.Role != TenantRole.Delegate && await _db.TenantMembers.CountAsync(m => m.TenantId == inv.TenantId && m.Role != TenantRole.Delegate, ct) >= cap)
                 return Conflict(new { error = "ظرفیت اعضای این حساب تکمیل شده است" });
             _db.TenantMembers.Add(new TenantMember { TenantId = inv.TenantId, UserId = Uid, Role = inv.Role });
         }

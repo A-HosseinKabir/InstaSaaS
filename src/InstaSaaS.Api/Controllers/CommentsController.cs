@@ -1,5 +1,6 @@
 // Unanswered comments: posts overview -> comments of one post -> reply.
 // Only comments that reached us by webhook are known (BoxAPI has no "list comments" action).
+using InstaSaaS.Application.Billing;
 using InstaSaaS.Domain;
 using InstaSaaS.Engine;
 using InstaSaaS.Infrastructure;
@@ -12,7 +13,7 @@ namespace InstaSaaS.Api;
 
 public record CommentReplyDto(string Text, string? Via);       // Via: "Comment" (public, default) | "Dm" (private reply)
 
-[ApiController, Route("api/comments"), Authorize(Policy = "AnyOrDelegate")]
+[ApiController, Route("api/comments"), Authorize(Policy = "AnyOrDelegate"), RequireFeature(PlanFeatures.UnansweredComments)]
 public class CommentsController : ControllerBase
 {
     public const int PageSize = 30, MaxPublic = 300, MaxPrivate = 1000;

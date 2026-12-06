@@ -46,9 +46,12 @@ public class FollowUpWorker : BackgroundService
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var ig = scope.ServiceProvider.GetRequiredService<IInstagramGateway>();
         var now = DateTime.UtcNow;
+        var settings = scope.ServiceProvider.GetService<InstaSaaS.Application.Settings.SystemSettingsService>();
+        if (settings is not null && (await settings.GetAsync(ct)).EmergencyStop) return;       // follow-ups wait until sending is resumed
 
         var ids = await db.PendingFollowUps
-            .Where(p => !p.FollowUpSent && !p.Replied && p.DueAt <= now)
+            .Where(p => !p.FollowUpSent && !p.Replied && p.DueAt <= now
+                && !db.InstagramAccounts.IgnoreQueryFilters().Any(a => a.Id == p.AccountId && a.AutomationPaused))   // paused pages wait
             .OrderBy(p => p.DueAt).Select(p => p.Id).Take(BatchSize).ToListAsync(ct);
 
         foreach (var id in ids)

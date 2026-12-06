@@ -8,7 +8,7 @@ import { IconPlus } from '@/components/icons';
 import { Empty, ErrorBox, PageHeader, Sheet, Skeleton, useLoad, useToast } from '@/components/ui';
 
 const STATUS: Record<TicketRow['status'], { text: string; cls: string }> = {
-  Open: { text: 'باز', cls: 'badge-warn' }, Answered: { text: 'پاسخ داده شد', cls: 'badge-ok' }, Closed: { text: 'بسته', cls: '' },
+  Open: { text: 'باز', cls: 'badge-warn' }, Answered: { text: 'پاسخ داده شد', cls: 'badge-ok' }, Closed: { text: 'بسته', cls: '' }, InReview: { text: 'در حال بررسی', cls: 'badge-warn' },
 };
 
 export default function SupportPage() {

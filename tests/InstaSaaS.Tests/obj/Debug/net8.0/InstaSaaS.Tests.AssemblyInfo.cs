@@ -14,7 +14,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("InstaSaaS.Tests")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+b03fc9c67abe4158526ffd43ad1f88da5c634165")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+6e091434faed421817d93b1681611b4390283a1c")]
 [assembly: System.Reflection.AssemblyProductAttribute("InstaSaaS.Tests")]
 [assembly: System.Reflection.AssemblyTitleAttribute("InstaSaaS.Tests")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

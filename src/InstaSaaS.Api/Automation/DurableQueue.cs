@@ -111,7 +111,7 @@ public class EventWorker : BackgroundService
             var nowClaim = DateTime.UtcNow;
             // atomic claim: safe even if two app instances run
             var claimed = await db.QueuedEvents.Where(x => x.Id == id && x.ProcessedAt == null && (x.LockedUntil == null || x.LockedUntil < nowClaim))
-                .ExecuteUpdateAsync(s => s.SetProperty(x => x.LockedUntil, until), ct);
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.LockedUntil, until).SetProperty(x => x.LastAttemptAt, nowClaim), ct);
             if (claimed == 0) continue;
 
             var row = await db.QueuedEvents.AsNoTracking().FirstAsync(x => x.Id == id, ct);
@@ -130,6 +130,8 @@ public class EventWorker : BackgroundService
                 if (attempts >= MaxAttempts)
                 {
                     var dead = DateTime.UtcNow;
+                    using (var es = _scopes.CreateScope())
+                        await es.ServiceProvider.GetRequiredService<InstaSaaS.Application.Settings.ErrorSink>().ReportAsync(ErrorKind.Processing, $"{row.Kind}: {err}", accountId: row.AccountId);
                     await db.QueuedEvents.Where(x => x.Id == id).ExecuteUpdateAsync(s => s.SetProperty(x => x.ProcessedAt, dead).SetProperty(x => x.Attempts, attempts).SetProperty(x => x.Error, err), ct);
                 }
                 else
@@ -212,7 +214,13 @@ public class EventWorker : BackgroundService
         var db = sp.GetRequiredService<AppDbContext>();
         var o = sp.GetService<IOptions<AntispamOptions>>()?.Value ?? new AntispamOptions();
         var acc = await db.InstagramAccounts.IgnoreQueryFilters().FirstOrDefaultAsync(a => a.Id == job.AccountId && a.IsActive, ct);
-        if (acc is null) return;
+        if (acc is null || acc.AutomationPaused) return;
+        var settings = sp.GetService<InstaSaaS.Application.Settings.SystemSettingsService>();
+        if (settings is not null && (await settings.GetAsync(ct)).EmergencyStop)
+        {
+            await db.QueuedEvents.Where(x => x.Id == row.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.Error, "emergency stop"), ct);
+            return;
+        }
 
         var hourAgo = DateTime.UtcNow.AddHours(-1); var dayAgo = DateTime.UtcNow.AddHours(-24);
         var sent = db.QueuedEvents.Where(x => x.Kind == "PublicReply" && x.AccountId == acc.Id && x.ProcessedAt != null && x.Error == null && x.Id != row.Id);

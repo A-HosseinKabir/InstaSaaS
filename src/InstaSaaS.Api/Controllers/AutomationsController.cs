@@ -175,11 +175,29 @@ public static class AutomationValidator
 [ApiController, Route("api/automations"), Authorize]
 public class AutomationsController : ControllerBase
 {
-    private const int DefaultMaxAutomations = 3;     // used when the tenant has no plan yet (trial)
-
     private readonly AppDbContext _db;
     private readonly AccessGuard _guard;
-    public AutomationsController(AppDbContext db, AccessGuard guard) { _db = db; _guard = guard; }
+    private readonly InstaSaaS.Application.Billing.PlanLimitsService _limits;
+    public AutomationsController(AppDbContext db, AccessGuard guard, InstaSaaS.Application.Billing.PlanLimitsService limits) { _db = db; _guard = guard; _limits = limits; }
+
+    private static ObjectResult Locked(PlanFeatures f) => new(new { error = $"«{InstaSaaS.Application.Billing.FeatureNames.Title(f)}» در پلن فعلی شما فعال نیست. برای استفاده، پلن را ارتقا بده.", code = "feature_locked", feature = f.ToString() }) { StatusCode = 403 };
+
+    // Features the plan does not include can't be added to an automation (existing ones keep working after a downgrade).
+    private async Task<IActionResult?> PlanFeatureCheckAsync(AutomationDto dto, CancellationToken ct)
+    {
+        var f = (await _limits.ForTenantAsync(Tid, ct)).Features;
+        if ((dto.RequireFollow || (dto.Responses?.Any(r => r.RequireFollow) ?? false)) && !f.HasFlag(PlanFeatures.FollowGate)) return Locked(PlanFeatures.FollowGate);
+        if (dto.TriggerType == TriggerType.Dm && dto.DmScope == DmScope.StoryReplyOnly && !f.HasFlag(PlanFeatures.StoryReply)) return Locked(PlanFeatures.StoryReply);
+        if ((dto.Responses?.Any(r => r.MessageType == MessageType.Showcase) ?? false) && !f.HasFlag(PlanFeatures.Showcase)) return Locked(PlanFeatures.Showcase);
+        return null;
+    }
+
+    private async Task<IActionResult?> ActiveLimitAsync(Guid? exceptId, CancellationToken ct)
+    {
+        var max = (await _limits.ForTenantAsync(Tid, ct)).MaxActiveAutomations;
+        var active = await _db.Automations.CountAsync(a => a.IsActive && a.Id != (exceptId ?? Guid.Empty), ct);
+        return active >= max ? StatusCode(429, new { code = "plan_limit", error = $"سقف اتوماسیون‌های فعال پلن شما ({max}) پر شده است. یکی را غیرفعال کن یا پلن را ارتقا بده." }) : null;
+    }
 
     // Delegates need the matching permission (direct vs comment automations) on the automation's page.
     private async Task<bool> MayAsync(Guid accountId, TriggerType t, CancellationToken ct) =>
@@ -225,10 +243,8 @@ public class AutomationsController : ControllerBase
         var account = await _db.InstagramAccounts.FirstOrDefaultAsync(a => a.Id == dto.AccountId, ct);
         if (account is null) return NotFound(new { error = "پیج پیدا نشد" });
 
-        var tenant = await _db.Tenants.Include(t => t.Plan).FirstAsync(t => t.Id == Tid, ct);
-        var max = tenant.Plan?.MaxAutomations ?? DefaultMaxAutomations;
-        if (await _db.Automations.CountAsync(ct) >= max)
-            return StatusCode(402, new { error = "سقف تعداد اتوماسیون‌های پلن شما پر شده است" });
+        if (await PlanFeatureCheckAsync(dto, ct) is { } locked) return locked;
+        if (dto.IsActive && await ActiveLimitAsync(null, ct) is { } full) return full;
 
         var kws = KeywordMatcher.SplitKeywords(dto.Keywords).Distinct().ToList();
         var conflicts = await ConflictsAsync(dto, kws, Guid.Empty, ct);
@@ -259,6 +275,8 @@ public class AutomationsController : ControllerBase
         var a = await _db.Automations.Include(x => x.Responses).FirstOrDefaultAsync(x => x.Id == id, ct);
         if (a is null) return NotFound();
         if (a.AccountId != dto.AccountId) return BadRequest(new { error = "پیج یک اتوماسیون قابل تغییر نیست" });
+        if (await PlanFeatureCheckAsync(dto, ct) is { } locked) return locked;
+        if (dto.IsActive && !a.IsActive && await ActiveLimitAsync(id, ct) is { } full) return full;
 
         var kws = KeywordMatcher.SplitKeywords(dto.Keywords).Distinct().ToList();
         var conflicts = await ConflictsAsync(dto, kws, id, ct);
@@ -289,6 +307,7 @@ public class AutomationsController : ControllerBase
         var a = await _db.Automations.FirstOrDefaultAsync(x => x.Id == id, ct);
         if (a is null) return NotFound();
         if (!await MayAsync(a.AccountId, a.TriggerType, ct)) return Forbid();
+        if (dto.IsActive && !a.IsActive && await ActiveLimitAsync(id, ct) is { } full) return full;
         a.IsActive = dto.IsActive;
         await _db.SaveChangesAsync(ct);
         return NoContent();
@@ -320,7 +339,7 @@ public class AutomationsController : ControllerBase
         a.MatchAll = dto.MatchAll;
         a.ReplyChannel = dto.TriggerType == TriggerType.Comment ? dto.ReplyChannel : ReplyChannel.Dm;
         a.PublicReplyText = string.IsNullOrWhiteSpace(dto.PublicReplyText) ? null : dto.PublicReplyText.Trim();
-        var extras = (dto.PublicReplyVariants ?? new()).Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x.Trim()).Distinct().Take(AutomationValidator.MaxVariants).ToList();
+        var extras = (dto.PublicReplyVariants ?? new()).Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x.Trim()).Distinct().Take(MaxVariants).ToList();
         a.PublicReplyVariants = dto.TriggerType == TriggerType.Comment && extras.Count > 0 ? System.Text.Json.JsonSerializer.Serialize(extras) : null;
         a.RequireFollow = dto.RequireFollow;
         a.FollowNoticeText = string.IsNullOrWhiteSpace(dto.FollowNoticeText) ? null : dto.FollowNoticeText.Trim();

@@ -109,13 +109,18 @@ public class OtpAuthService
     private readonly AuthOptions _opt;
     private readonly BillingOptions _billing;
     private readonly JwtService _jwt;
+    private readonly InstaSaaS.Application.Settings.SystemSettingsService? _settings;
+    private readonly InstaSaaS.Application.Settings.ErrorSink? _errors;
 
-    public OtpAuthService(AppDbContext db, ISmsSender sms, IOptions<AuthOptions> opt, IOptions<BillingOptions> billing, JwtService jwt)
-    { _db = db; _sms = sms; _opt = opt.Value; _billing = billing.Value; _jwt = jwt; }
+    public OtpAuthService(AppDbContext db, ISmsSender sms, IOptions<AuthOptions> opt, IOptions<BillingOptions> billing, JwtService jwt,
+        InstaSaaS.Application.Settings.SystemSettingsService? settings = null, InstaSaaS.Application.Settings.ErrorSink? errors = null)
+    { _db = db; _sms = sms; _opt = opt.Value; _billing = billing.Value; _jwt = jwt; _settings = settings; _errors = errors; }
 
     public async Task RequestOtpAsync(string rawPhone, CancellationToken ct)
     {
         var phone = PhoneNormalizer.Normalize(rawPhone) ?? throw new AuthException("شماره موبایل نامعتبر است");
+        if (_settings is not null && !(await _settings.GetAsync(ct)).SmsEnabled)
+            throw new AuthException("ارسال پیامک موقتاً غیرفعال است. کمی بعد دوباره تلاش کنید.", 503);
 
         // Rate limit per phone (per-IP limiting is done by the API's rate limiter)
         var since = DateTime.UtcNow.AddMinutes(-10);
@@ -130,7 +135,12 @@ public class OtpAuthService
             ExpiresAt = DateTime.UtcNow.AddMinutes(_opt.OtpTtlMinutes)
         });
         await _db.SaveChangesAsync(ct);
-        await _sms.SendOtpAsync(phone, code, ct);
+        try { await _sms.SendOtpAsync(phone, code, ct); }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            if (_errors is not null) await _errors.ReportAsync(ErrorKind.Sms, $"OTP SMS failed: {ex.Message}");
+            throw;
+        }
     }
 
     public async Task<string> VerifyOtpAsync(string rawPhone, string code, CancellationToken ct)
@@ -151,16 +161,22 @@ public class OtpAuthService
         otp.Used = true;
 
         var user = await _db.Users.FirstOrDefaultAsync(u => u.Phone == phone, ct);
+        if (user is { IsBlocked: true }) { await _db.SaveChangesAsync(ct); throw new AuthException("این حساب مسدود شده است. با پشتیبانی تماس بگیرید.", 403); }
         if (user is null)
         {
+            var st = _settings is null ? null : await _settings.GetAsync(ct);
+            if (st is { RegistrationOpen: false }) throw new AuthException("ثبت‌نام جدید فعلاً بسته است.", 403);
             user = new User { Phone = phone };
             _db.Users.Add(user);
             // First login = sign-up: create own tenant on a trial, user is Owner.
             // (Team invites are NOT accepted here: the invited person accepts them explicitly via /api/team/my-invites.)
-            var tenant = new Tenant { Owner = user, ExpireDate = DateTime.UtcNow.AddDays(_billing.TrialDays) };
+            var trialOn = st?.TrialEnabled ?? true;
+            var tenant = new Tenant { Owner = user, ExpireDate = trialOn ? DateTime.UtcNow.AddDays(st?.TrialDays ?? _billing.TrialDays) : DateTime.UtcNow,
+                SubscriptionStatus = trialOn ? SubscriptionStatus.Trial : SubscriptionStatus.Expired };
             _db.Tenants.Add(tenant);
             _db.TenantMembers.Add(new TenantMember { Tenant = tenant, User = user, Role = TenantRole.Owner });
         }
+        user.LastActiveAt = DateTime.UtcNow;
         await _db.SaveChangesAsync(ct);
 
         // Active membership: best role first (Owner), then earliest.
@@ -188,7 +204,8 @@ public class JwtService
         {
             new Claim(JwtRegisteredClaimNames.Sub, userId.ToString()),
             new Claim("tid", tenantId.ToString()),
-            new Claim(RoleClaim, role.ToString())
+            new Claim(RoleClaim, role.ToString()),
+            new Claim(JwtRegisteredClaimNames.Iat, DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(), ClaimValueTypes.Integer64)
         };
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_opt.JwtKey));
         var token = new JwtSecurityToken(_opt.Issuer, _opt.Audience, claims,

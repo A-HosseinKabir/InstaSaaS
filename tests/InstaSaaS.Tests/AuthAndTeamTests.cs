@@ -299,7 +299,7 @@ public class TeamTests
         }
         using var ctx = db.New();
         var r = await Controller(ctx, w.UserId, w.TenantId, TenantRole.Owner).Invite(new InviteDto("09125550000", TenantRole.Viewer), default);
-        Assert.Equal(402, Assert.IsType<ObjectResult>(r).StatusCode);   // 1 member + 9 pending = 10 = limit
+        Assert.Equal(429, Assert.IsType<ObjectResult>(r).StatusCode);   // 1 member + 9 pending = 10 = limit
     }
 
     [Fact]
