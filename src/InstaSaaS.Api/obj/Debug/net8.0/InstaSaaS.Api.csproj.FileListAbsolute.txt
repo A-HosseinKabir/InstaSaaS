@@ -159,8 +159,8 @@ C:\Users\Dell\Desktop\InstaSaaS\InstaSaaS\src\InstaSaaS.Api\bin\Debug\net8.0\Swa
 C:\Users\Dell\Desktop\InstaSaaS\InstaSaaS\src\InstaSaaS.Api\obj\Debug\net8.0\InstaSaaS.Api.MvcApplicationPartsAssemblyInfo.cs
 C:\Users\Dell\Documents\GitHub\InstaSaaS\src\InstaSaaS.Api\bin\Debug\net8.0\appsettings.Development.json
 C:\Users\Dell\Documents\GitHub\InstaSaaS\src\InstaSaaS.Api\bin\Debug\net8.0\appsettings.json
-C:\Users\Dell\Documents\GitHub\InstaSaaS\src\InstaSaaS.Api\bin\Debug\net8.0\InstaSaaS.Api.staticwebassets.endpoints.json
 C:\Users\Dell\Documents\GitHub\InstaSaaS\src\InstaSaaS.Api\bin\Debug\net8.0\InstaSaaS.Api.staticwebassets.runtime.json
+C:\Users\Dell\Documents\GitHub\InstaSaaS\src\InstaSaaS.Api\bin\Debug\net8.0\InstaSaaS.Api.staticwebassets.endpoints.json
 C:\Users\Dell\Documents\GitHub\InstaSaaS\src\InstaSaaS.Api\bin\Debug\net8.0\InstaSaaS.Api.exe
 C:\Users\Dell\Documents\GitHub\InstaSaaS\src\InstaSaaS.Api\bin\Debug\net8.0\InstaSaaS.Api.deps.json
 C:\Users\Dell\Documents\GitHub\InstaSaaS\src\InstaSaaS.Api\bin\Debug\net8.0\InstaSaaS.Api.runtimeconfig.json
@@ -201,6 +201,8 @@ C:\Users\Dell\Documents\GitHub\InstaSaaS\src\InstaSaaS.Api\bin\Debug\net8.0\Micr
 C:\Users\Dell\Documents\GitHub\InstaSaaS\src\InstaSaaS.Api\bin\Debug\net8.0\Microsoft.SqlServer.Server.dll
 C:\Users\Dell\Documents\GitHub\InstaSaaS\src\InstaSaaS.Api\bin\Debug\net8.0\Microsoft.Win32.SystemEvents.dll
 C:\Users\Dell\Documents\GitHub\InstaSaaS\src\InstaSaaS.Api\bin\Debug\net8.0\Mono.TextTemplating.dll
+C:\Users\Dell\Documents\GitHub\InstaSaaS\src\InstaSaaS.Api\bin\Debug\net8.0\Newtonsoft.Json.dll
+C:\Users\Dell\Documents\GitHub\InstaSaaS\src\InstaSaaS.Api\bin\Debug\net8.0\BouncyCastle.Crypto.dll
 C:\Users\Dell\Documents\GitHub\InstaSaaS\src\InstaSaaS.Api\bin\Debug\net8.0\Swashbuckle.AspNetCore.Swagger.dll
 C:\Users\Dell\Documents\GitHub\InstaSaaS\src\InstaSaaS.Api\bin\Debug\net8.0\Swashbuckle.AspNetCore.SwaggerGen.dll
 C:\Users\Dell\Documents\GitHub\InstaSaaS\src\InstaSaaS.Api\bin\Debug\net8.0\Swashbuckle.AspNetCore.SwaggerUI.dll
@@ -219,6 +221,7 @@ C:\Users\Dell\Documents\GitHub\InstaSaaS\src\InstaSaaS.Api\bin\Debug\net8.0\Syst
 C:\Users\Dell\Documents\GitHub\InstaSaaS\src\InstaSaaS.Api\bin\Debug\net8.0\System.Security.Cryptography.ProtectedData.dll
 C:\Users\Dell\Documents\GitHub\InstaSaaS\src\InstaSaaS.Api\bin\Debug\net8.0\System.Security.Permissions.dll
 C:\Users\Dell\Documents\GitHub\InstaSaaS\src\InstaSaaS.Api\bin\Debug\net8.0\System.Windows.Extensions.dll
+C:\Users\Dell\Documents\GitHub\InstaSaaS\src\InstaSaaS.Api\bin\Debug\net8.0\WebPush.dll
 C:\Users\Dell\Documents\GitHub\InstaSaaS\src\InstaSaaS.Api\bin\Debug\net8.0\cs\Microsoft.CodeAnalysis.resources.dll
 C:\Users\Dell\Documents\GitHub\InstaSaaS\src\InstaSaaS.Api\bin\Debug\net8.0\de\Microsoft.CodeAnalysis.resources.dll
 C:\Users\Dell\Documents\GitHub\InstaSaaS\src\InstaSaaS.Api\bin\Debug\net8.0\es\Microsoft.CodeAnalysis.resources.dll
@@ -316,7 +319,3 @@ C:\Users\Dell\Documents\GitHub\InstaSaaS\src\InstaSaaS.Api\obj\Debug\net8.0\refi
 C:\Users\Dell\Documents\GitHub\InstaSaaS\src\InstaSaaS.Api\obj\Debug\net8.0\InstaSaaS.Api.pdb
 C:\Users\Dell\Documents\GitHub\InstaSaaS\src\InstaSaaS.Api\obj\Debug\net8.0\InstaSaaS.Api.genruntimeconfig.cache
 C:\Users\Dell\Documents\GitHub\InstaSaaS\src\InstaSaaS.Api\obj\Debug\net8.0\ref\InstaSaaS.Api.dll
-C:\Users\Dell\Documents\GitHub\InstaSaaS\src\InstaSaaS.Api\bin\Debug\net8.0\Newtonsoft.Json.dll
-C:\Users\Dell\Documents\GitHub\InstaSaaS\src\InstaSaaS.Api\bin\Debug\net8.0\BouncyCastle.Crypto.dll
-C:\Users\Dell\Documents\GitHub\InstaSaaS\src\InstaSaaS.Api\bin\Debug\net8.0\WebPush.dll
-C:\Users\Dell\Documents\GitHub\InstaSaaS\src\InstaSaaS.Api\obj\Debug\net8.0\staticwebassets.upToDateCheck.txt

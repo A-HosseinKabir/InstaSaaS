@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("InstaSaaS.Domain")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+6e091434faed421817d93b1681611b4390283a1c")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+9d5dfe0357d64c49ef4bcd003c2daebd6c3722a3")]
 [assembly: System.Reflection.AssemblyProductAttribute("InstaSaaS.Domain")]
 [assembly: System.Reflection.AssemblyTitleAttribute("InstaSaaS.Domain")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

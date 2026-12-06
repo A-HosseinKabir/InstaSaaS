@@ -621,6 +621,9 @@ namespace InstaSaaS.Api.Migrations
                     b.Property<Guid>("PlanId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("PlanSnapshot")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<int>("Status")
                         .HasColumnType("int");
 
@@ -1113,6 +1116,9 @@ namespace InstaSaaS.Api.Migrations
                         .HasMaxLength(20)
                         .HasColumnType("nvarchar(20)");
 
+                    b.Property<Guid?>("AdminUserId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime2");
 
@@ -1133,6 +1139,10 @@ namespace InstaSaaS.Api.Migrations
                         .IsRequired()
                         .HasMaxLength(60)
                         .HasColumnType("nvarchar(60)");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
 
                     b.Property<string>("Source")
                         .IsRequired()
@@ -1225,6 +1235,9 @@ namespace InstaSaaS.Api.Migrations
 
                     b.Property<Guid?>("PlanId")
                         .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("PlanSnapshot")
+                        .HasColumnType("nvarchar(max)");
 
                     b.Property<int>("SubscriptionStatus")
                         .HasColumnType("int");
